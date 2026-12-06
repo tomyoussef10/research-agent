@@ -1,6 +1,7 @@
 # Multi-tool research assistant agent
 
-PRV201 Frontiers of Technology, Track A (Build), M3 prototype.
+PRV201 Frontiers of Technology, Track A (Build), M5 final build. Read [DESIGN.md](DESIGN.md) for the
+design and evaluation. Open [presentation/index.html](presentation/index.html) in a browser for the slides.
 
 The agent answers multi-step technical questions with three tools:
 
@@ -19,6 +20,24 @@ When a tool fails, the agent retries it with backoff and then falls back from we
 search, or the other way around. A tool that fails for good is skipped for the rest of that run. If the
 answer does not mention a failed tool, the agent adds a note that names it. When Gemini stays busy
 (HTTP 503 or 429), the agent switches to the next model in `AGENT_FALLBACK_MODELS`.
+
+## Measured results
+
+These results come from 30 labeled questions in
+[eval/results-20261206-154022.csv](eval/results-20261206-154022.csv) and 10 runs with a tool forced to
+fail in [eval/results-failures-20261206-154115.csv](eval/results-failures-20261206-154115.csv).
+
+| Metric | M2 target | Measured |
+| --- | --- | --- |
+| Correct answers | at least 75% | 30/30: 28 auto-graded, 2 graded by hand |
+| Median latency | at most 20 s | 2.3 s |
+| Recovery from a forced tool failure | at least 80% | 10/10 |
+| Average cost | at most $0.05 | $0.0000 on the free tier |
+| Exact tool set | at least 85% | 25/30 = 83% |
+
+Tool choice misses its target. Three times the model also searched the web for facts that the papers
+hold. With `web_search` down, 3 of 5 answers stated a fact from memory under the failure note.
+[DESIGN.md](DESIGN.md) covers both limits and a controlled before and after benchmark.
 
 ## Setup
 
@@ -61,7 +80,7 @@ LLM calls, the tokens, the model, and the estimated cost. The last line gives th
 ## Test and evaluate
 
 ```bash
-pytest                                   # 52 offline tests, no API keys needed
+pytest                                   # 56 offline tests, no API keys needed
 python eval/run_eval.py                  # 30-question test set against the M2 targets
 python eval/run_eval.py --failures       # 10 runs with a tool forced to fail
 AGENT_FAIL_TOOLS=web_search python main.py "..."   # try a failure by hand
