@@ -1,0 +1,139 @@
+{
+  "question": "Find a public web source explaining why LoRA reduces GPU memory during fine-tuning. Then look up in our papers the VRAM used to train GPT-3 175B with full fine-tuning versus with LoRA, and calculate the percentage reduction in VRAM.",
+  "answer": "**Explanation for GPU Memory Reduction:**\nLoRA reduces GPU memory (VRAM) during fine-tuning because it freezes the original pre-trained model weights and injects small, low-rank trainable decomposition matrices ($A$ and $B$) into the layers [1, 2, 3]. Because the vast majority of the model parameters are frozen and do not require gradient updates, the system does not need to store optimizer states (such as Adam states), gradients, and activations for those frozen parameters [1].\n\n**VRAM Comparison for GPT-3 175B:**\n- Full fine-tuning VRAM consumption: **1.2 TB** [1]\n- LoRA training VRAM consumption: **350 GB** [1]\n- **Percentage Reduction:** **~70.83%** (Inputs: $\\text{full}=1200\\text{ GB}$, $\\text{LoRA}=350\\text{ GB}$, calculation: $\\frac{1200 - 350}{1200} \\times 100$) [1]\n\nNote: web_search failed during this run, so this answer may be incomplete.\n\nSources:\n[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\n[2] LoRA: Low-Rank Adaptation of Large Language Models, p. 1\n[3] LoRA: Low-Rank Adaptation of Large Language Models, p. 4",
+  "steps": [
+    {
+      "n": 1,
+      "tool": "web_search",
+      "args": {
+        "query": "why LoRA reduces GPU memory during fine-tuning explained"
+      },
+      "status": "error",
+      "output": "injected failure for testing (web_search)",
+      "sources": [],
+      "note": "",
+      "attempts": 3,
+      "seconds": 3.0
+    },
+    {
+      "n": 2,
+      "tool": "search_papers",
+      "args": {
+        "query": "why LoRA reduces GPU memory during fine-tuning explained"
+      },
+      "status": "fallback",
+      "output": "[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nting different types of attention weight matrices in a Transformer in Section 7.1. We leave the empirical investigation of adapting the MLP layers, LayerNorm layers, and biases to a future work. Practical Bene\ufb01ts and Limitations. The most signi\ufb01cant bene\ufb01t comes from the reduction in memory and storage usage. For a large Transformer trained with Adam, we reduce that VRAM usage by up to 2/3 if r \u226admodel as we do not need to store the optimizer states for the frozen parameters. On GPT-3 175B, we reduce the VRAM consumption during training from 1.2TB to 350GB. With r = 4 and only the query and value projection matrices being adapted, the checkpoint size is reduced by roughly 10,000\u00d7 (from 350GB to 35MB)4. This allows us to train with signi\ufb01- cantly fewer GPUs and avoid I/O bottlenecks. Another bene\ufb01t is that we can switch between tasks while deployed at a much lower cost by only swapping the LoRA weights as opposed to all the parameters. This allows for the creation of many customized mod\n\n[2] LoRA: Low-Rank Adaptation of Large Language Models, p. 1\n injects trainable rank decomposition matrices into each layer of the Transformer architecture, greatly reducing the number of trainable pa- rameters for downstream tasks. Compared to GPT-3 175B \ufb01ne-tuned with Adam, LoRA can reduce the number of trainable parameters by 10,000 times and the GPU memory requirement by 3 times. LoRA performs on-par or better than \ufb01ne- tuning in model quality on RoBERTa, DeBERTa, GPT-2, and GPT-3, despite hav- ing fewer trainable parameters, a higher training throughput, and, unlike adapters, no additional inference latency. We also provide an empirical investigation into rank-de\ufb01ciency in language model adaptation, which sheds light on the ef\ufb01cacy of LoRA. We release a package that facilitates the integration of LoRA with PyTorch models and provide our implementations and model checkpoints for RoBERTa, DeBERTa, and GPT-2 at https://github.com/microsoft/LoRA. 1 INTRODUCTION Pretrained Weights \ud835\udc4a\u2208\u211d\ud835\udc51\u00d7\ud835\udc51 x h \ud835\udc35= 0 \ud835\udc34= \ud835\udca9(0, \ud835\udf0e2) \ud835\udc51 \ud835\udc5f Figure 1: Our reparametriza- tion\n\n[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nla V100 for all experiments. 5.1 BASELINES To compare with other baselines broadly, we replicate the setups used by prior work and reuse their reported numbers whenever possible. This, however, means that some baselines might only appear in certain experiments. Fine-Tuning (FT) is a common approach for adaptation. During \ufb01ne-tuning, the model is initialized to the pre-trained weights and biases, and all model parameters undergo gradient updates.A simple variant is to update only some layers while freezing others. We include one such baseline reported in prior work (Li & Liang, 2021) on GPT-2, which adapts just the last two layers (FTTop2). 4We still need the 350GB model during deployment; however, storing 100 adapted models only requires 350GB + 35MB * 100 \u2248354GB as opposed to 100 * 350GB \u224835TB. 5For GPT-3 175B, the training throughput for full \ufb01ne-tuning is 32.5 tokens/s per V100 GPU; with the same number of weight shards for model parallelism, the throughput is 43.1 tokens/s per V100\n\n[3] LoRA: Low-Rank Adaptation of Large Language Models, p. 4\ndo not tune it. This scaling helps to reduce the need to retune hyperparameters when we vary r (Yang & Hu, 2021). A Generalization of Full Fine-tuning. A more general form of \ufb01ne-tuning allows the training of a subset of the pre-trained parameters. LoRA takes a step further and does not require the accumu- lated gradient update to weight matrices to have full-rank during adaptation. This means that when applying LoRA to all weight matrices and training all biases2, we roughly recover the expressive- ness of full \ufb01ne-tuning by setting the LoRA rank r to the rank of the pre-trained weight matrices. In other words, as we increase the number of trainable parameters 3, training LoRA roughly converges to training the original model, while adapter-based methods converges to an MLP and pre\ufb01x-based methods to a model that cannot take long input sequences. No Additional Inference Latency. When deployed in production, we can explicitly compute and store W = W0 + BA and perform inference as usual.",
+      "sources": [
+        1,
+        2,
+        3
+      ],
+      "note": "'web_search' was unavailable, so 'search_papers' was used instead.",
+      "attempts": 1,
+      "seconds": 0.01
+    },
+    {
+      "n": 3,
+      "tool": "search_papers",
+      "args": {
+        "query": "GPT-3 175B VRAM LoRA full fine-tuning"
+      },
+      "status": "ok",
+      "output": "[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nr bene\ufb01t is that we can switch between tasks while deployed at a much lower cost by only swapping the LoRA weights as opposed to all the parameters. This allows for the creation of many customized models that can be swapped in and out on the \ufb02y on machines that store the pre-trained weights in VRAM. We also observe a 25% speedup during training on GPT-3 175B compared to full \ufb01ne-tuning5 as we do not need to calculate the gradient for the vast majority of the parameters. LoRA also has its limitations. For example, it is not straightforward to batch inputs to different tasks with different A and B in a single forward pass, if one chooses to absorb A and B into W to eliminate additional inference latency. Though it is possible to not merge the weights and dynamically choose the LoRA modules to use for samples in a batch for scenarios where latency is not critical. 5 EMPIRICAL EXPERIMENTS We evaluate the downstream task performance of LoRA on RoBERTa (Liu et al., 2019), De- BERTa (He et al\n\n[4] LoRA: Low-Rank Adaptation of Large Language Models, p. 23\n 37.7 M 74.0 91.7 rq = rv = 64 301.9 M 73.6 91.4 rq = rk = rv = ro = 64 603.8 M 73.9 91.4 LoRA+PE rq = rv = 8, lp = 8, li = 4 37.8 M 75.0 91.4 rq = rv = 32, lp = 8, li = 4 151.1 M 75.9 91.1 rq = rv = 64, lp = 8, li = 4 302.1 M 76.2 91.3 LoRA+PL rq = rv = 8, lp = 8, li = 4 52.8 M 72.9 90.2 Table 15: Hyperparameter analysis of different adaptation approaches on WikiSQL and MNLI. Both pre\ufb01x-embedding tuning (Pre\ufb01xEmbed) and pre\ufb01x-layer tuning (Pre\ufb01xLayer) perform worse as we increase the number of trainable parameters, while LoRA\u2019s performance stabilizes. Performance is measured in validation accuracy. Method MNLI(m)-100 MNLI(m)-1k MNLI(m)-10k MNLI(m)-392K GPT-3 (Fine-Tune) 60.2 85.8 88.9 89.5 GPT-3 (Pre\ufb01xEmbed) 37.6 75.2 79.5 88.6 GPT-3 (Pre\ufb01xLayer) 48.3 82.5 85.9 89.6 GPT-3 (LoRA) 63.8 85.6 89.2 91.7 Table 16: Validation accuracy of different methods on subsets of MNLI using GPT-3 175B. MNLI- n describes a subset with n training examples. We evaluate with the full validation set. LoRA p\n\n[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nla V100 for all experiments. 5.1 BASELINES To compare with other baselines broadly, we replicate the setups used by prior work and reuse their reported numbers whenever possible. This, however, means that some baselines might only appear in certain experiments. Fine-Tuning (FT) is a common approach for adaptation. During \ufb01ne-tuning, the model is initialized to the pre-trained weights and biases, and all model parameters undergo gradient updates.A simple variant is to update only some layers while freezing others. We include one such baseline reported in prior work (Li & Liang, 2021) on GPT-2, which adapts just the last two layers (FTTop2). 4We still need the 350GB model during deployment; however, storing 100 adapted models only requires 350GB + 35MB * 100 \u2248354GB as opposed to 100 * 350GB \u224835TB. 5For GPT-3 175B, the training throughput for full \ufb01ne-tuning is 32.5 tokens/s per V100 GPU; with the same number of weight shards for model parallelism, the throughput is 43.1 tokens/s per V100\n\n[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nting different types of attention weight matrices in a Transformer in Section 7.1. We leave the empirical investigation of adapting the MLP layers, LayerNorm layers, and biases to a future work. Practical Bene\ufb01ts and Limitations. The most signi\ufb01cant bene\ufb01t comes from the reduction in memory and storage usage. For a large Transformer trained with Adam, we reduce that VRAM usage by up to 2/3 if r \u226admodel as we do not need to store the optimizer states for the frozen parameters. On GPT-3 175B, we reduce the VRAM consumption during training from 1.2TB to 350GB. With r = 4 and only the query and value projection matrices being adapted, the checkpoint size is reduced by roughly 10,000\u00d7 (from 350GB to 35MB)4. This allows us to train with signi\ufb01- cantly fewer GPUs and avoid I/O bottlenecks. Another bene\ufb01t is that we can switch between tasks while deployed at a much lower cost by only swapping the LoRA weights as opposed to all the parameters. This allows for the creation of many customized mod",
+      "sources": [
+        1,
+        4
+      ],
+      "note": "",
+      "attempts": 1,
+      "seconds": 0.0
+    },
+    {
+      "n": 4,
+      "tool": "run_python",
+      "args": {
+        "code": "full_vram = 1200 # GB (1.2 TB)\nlora_vram = 350 # GB\nreduction = (full_vram - lora_vram) / full_vram * 100\nprint(f\"Percentage reduction: {reduction:.2f}%\")\n"
+      },
+      "status": "ok",
+      "output": "Percentage reduction: 70.83%",
+      "sources": [],
+      "note": "",
+      "attempts": 1,
+      "seconds": 0.02
+    },
+    {
+      "n": 5,
+      "tool": "web_search",
+      "args": {
+        "query": "why does LoRA reduce memory during fine-tuning"
+      },
+      "status": "error",
+      "output": "skipped: 'web_search' already failed in this run",
+      "sources": [],
+      "note": "",
+      "attempts": 0,
+      "seconds": 0.0
+    },
+    {
+      "n": 6,
+      "tool": "search_papers",
+      "args": {
+        "query": "why does LoRA reduce memory during fine-tuning"
+      },
+      "status": "fallback",
+      "output": "[3] LoRA: Low-Rank Adaptation of Large Language Models, p. 4\ndo not tune it. This scaling helps to reduce the need to retune hyperparameters when we vary r (Yang & Hu, 2021). A Generalization of Full Fine-tuning. A more general form of \ufb01ne-tuning allows the training of a subset of the pre-trained parameters. LoRA takes a step further and does not require the accumu- lated gradient update to weight matrices to have full-rank during adaptation. This means that when applying LoRA to all weight matrices and training all biases2, we roughly recover the expressive- ness of full \ufb01ne-tuning by setting the LoRA rank r to the rank of the pre-trained weight matrices. In other words, as we increase the number of trainable parameters 3, training LoRA roughly converges to training the original model, while adapter-based methods converges to an MLP and pre\ufb01x-based methods to a model that cannot take long input sequences. No Additional Inference Latency. When deployed in production, we can explicitly compute and store W = W0 + BA and perform inference as usual.\n\n[5] LoRA: Low-Rank Adaptation of Large Language Models, p. 9\n or prompt hacking. Fine-tuning retrains a model pre-trained on general domains to a speci\ufb01c task Devlin et al. (2019b); Radford et al. (a). Variants of it include learning just a subset of the parameters Devlin et al. (2019b); Collobert & Weston (2008), yet practitioners often retrain all of them to maximize the downstream performance. However, the enormity of GPT-3 175B makes it challenging to perform \ufb01ne-tuning in the usual way due to the large checkpoint it produces and the high hardware barrier to entry since it has the same memory footprint as pre-training. Parameter-Ef\ufb01cient Adaptation. Many have proposed inserting adapter layers between existing layers in a neural network (Houlsby et al., 2019; Rebuf\ufb01et al., 2017; Lin et al., 2020). Our method uses a similar bottleneck structure to impose a low-rank constraint on the weight updates. The key functional difference is that our learned weights can be merged with the main weights during inference, thus not introducing any latency, w\n\n[3] LoRA: Low-Rank Adaptation of Large Language Models, p. 4\n de- composition W0 + \u2206W = W0 + BA, where B \u2208Rd\u00d7r, A \u2208Rr\u00d7k, and the rank r \u226amin(d, k). During training, W0 is frozen and does not receive gradient updates, while A and B contain trainable parameters. Note both W0 and \u2206W = BA are multiplied with the same input, and their respective output vectors are summed coordinate-wise. For h = W0x, our modi\ufb01ed forward pass yields: h = W0x + \u2206Wx = W0x + BAx (3) We illustrate our reparametrization in Figure 1. We use a random Gaussian initialization for A and zero for B, so \u2206W = BA is zero at the beginning of training. We then scale \u2206Wx by \u03b1 r , where \u03b1 is a constant in r. When optimizing with Adam, tuning \u03b1 is roughly the same as tuning the learning rate if we scale the initialization appropriately. As a result, we simply set \u03b1 to the \ufb01rst r we try and do not tune it. This scaling helps to reduce the need to retune hyperparameters when we vary r (Yang & Hu, 2021). A Generalization of Full Fine-tuning. A more general form of \ufb01ne-tuning allows the tra\n\n[1] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nting different types of attention weight matrices in a Transformer in Section 7.1. We leave the empirical investigation of adapting the MLP layers, LayerNorm layers, and biases to a future work. Practical Bene\ufb01ts and Limitations. The most signi\ufb01cant bene\ufb01t comes from the reduction in memory and storage usage. For a large Transformer trained with Adam, we reduce that VRAM usage by up to 2/3 if r \u226admodel as we do not need to store the optimizer states for the frozen parameters. On GPT-3 175B, we reduce the VRAM consumption during training from 1.2TB to 350GB. With r = 4 and only the query and value projection matrices being adapted, the checkpoint size is reduced by roughly 10,000\u00d7 (from 350GB to 35MB)4. This allows us to train with signi\ufb01- cantly fewer GPUs and avoid I/O bottlenecks. Another bene\ufb01t is that we can switch between tasks while deployed at a much lower cost by only swapping the LoRA weights as opposed to all the parameters. This allows for the creation of many customized mod",
+      "sources": [
+        3,
+        5,
+        1
+      ],
+      "note": "'web_search' was unavailable, so 'search_papers' was used instead.",
+      "attempts": 1,
+      "seconds": 0.0
+    }
+  ],
+  "sources": [
+    {
+      "id": 1,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 5"
+    },
+    {
+      "id": 2,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 1"
+    },
+    {
+      "id": 3,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 4"
+    },
+    {
+      "id": 4,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 23"
+    },
+    {
+      "id": 5,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 9"
+    }
+  ],
+  "tools_used": [
+    "search_papers",
+    "search_papers",
+    "run_python",
+    "search_papers"
+  ],
+  "seconds": 6.34,
+  "tool_seconds": 3.03,
+  "usage": {
+    "input_tokens": 11168,
+    "output_tokens": 401,
+    "calls": 4,
+    "llm_seconds": 3.3041478719678707,
+    "retry_wait_seconds": 0.0,
+    "model_used": "gemini-3.5-flash-lite",
+    "cost_usd": 0.0
+  }
+}
