@@ -221,3 +221,9 @@ def test_unknown_tool_is_rejected(tmp_path):
     llm = ScriptedLLM([("calculator", {"x": "1"})])
     make_agent(tmp_path, llm, FakeSearch("web_search")).ask("q")
     assert "unknown tool 'calculator'" in llm.tool_results(1)[0]["content"]
+
+
+def test_huge_citation_range_does_not_overflow():
+    from agent.core import extract_cited_ids
+    assert extract_cited_ids("See [1-999999999999999999999999] and [2, 4-5].") == [
+        1, 999999999999999999999999, 2, 4, 5]

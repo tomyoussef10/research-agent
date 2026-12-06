@@ -139,8 +139,7 @@ def extract_cited_ids(answer: str) -> list[int]:
     for group in _CITATION.findall(answer):
         for part in group.split(","):
             bounds = [int(b) for b in re.split(r"[-–]", part)]
-            span = range(bounds[0], bounds[-1] + 1)
-            ids.extend(span if 0 < len(span) <= 50 else bounds)
+            ids.extend(range(bounds[0], bounds[-1] + 1) if 0 <= bounds[-1] - bounds[0] < 50 else bounds)
     return list(dict.fromkeys(ids))
 
 

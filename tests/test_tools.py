@@ -26,6 +26,7 @@ def index(tmp_path):
     ("BERT-base total parameters", "BERT: Pre-training of Deep Bidirectional Transformers, p. 4", "110M"),
     ("Adam default beta2", "Adam: A Method for Stochastic Optimization, p. 2", "0.999"),
     ("How many layers are in the Transformer encoder?", "Attention Is All You Need, p. 3", "N = 6"),
+    ('"BERT-base" AND NOT (OR) total:parameters', "BERT: Pre-training of Deep Bidirectional Transformers, p. 4", "110M"),
 ])
 def test_paper_search_finds_the_passage_and_cites_its_page(index, query, location, fact):
     top = index.search(query).passages[0]
@@ -120,6 +121,8 @@ def test_web_search_returns_cited_results(http):
     (FakeResponse(503), True),
     (FakeResponse(429), True),
     (FakeResponse(200, payload=None), True),
+    (FakeResponse(200, payload=["not", "a", "dict"]), True),
+    (FakeResponse(200, payload={"results": "not-a-list"}), True),
     (FakeResponse(401, text="bad key"), False),
 ])
 def test_web_search_errors_say_whether_a_retry_can_help(http, response, retryable):

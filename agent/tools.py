@@ -167,11 +167,14 @@ def web_search(query: str, api_key: str, max_results: int = 4, timeout: float = 
     if resp.status_code != 200:
         raise ToolError(f"web search returned HTTP {resp.status_code}: {resp.text[:200]}")
     try:
-        results = resp.json().get("results", [])
+        payload = resp.json()
     except ValueError as e:
         raise ToolError("web search returned malformed JSON", retryable=True) from e
+    results = payload.get("results", []) if isinstance(payload, dict) else None
+    if not isinstance(results, list):
+        raise ToolError("web search returned malformed JSON", retryable=True)
     passages = [Passage(Source(r.get("title") or r["url"], r["url"]), r["content"][:1200])
-                for r in results if r.get("url") and r.get("content")]
+                for r in results if isinstance(r, dict) and r.get("url") and r.get("content")]
     if not passages:
         return ToolOutput("No web results found.", empty=True)
     return ToolOutput(passages=passages)
