@@ -1,69 +1,48 @@
-"""Command-line interface.
-
-    python main.py "How many times more parameters does GPT-3 have than BERT-large?"
-    python main.py            # interactive mode
-"""
-
-from __future__ import annotations
-
-import argparse
+"""Usage: python main.py [-q] ["your question"]"""
 import sys
 
-from agent import Agent, Step
+from agent import Agent
 
 ICONS = {"ok": "+", "fallback": "~", "empty": "o", "error": "x", "rejected": "!"}
 
 
-def print_step(step: Step) -> None:
-    args = ", ".join(f"{k}={v!r}"[:90] for k, v in step.args.items())
-    retries = f" after {step.attempts} attempts" if step.attempts > 1 else ""
-    print(f"  [{ICONS[step.status]}] step {step.n}: {step.tool}({args}) -> {step.status}{retries}"
-          f" ({step.seconds:.2f} s)")
-    if step.note:
-        print(f"      note: {step.note}")
-    if step.status in ("error", "rejected"):
-        print(f"      {step.output.splitlines()[0][:150]}")
+def print_step(s: dict) -> None:
+    args = ", ".join(f"{k}={v!r}"[:90] for k, v in s["args"].items())
+    tries = f" after {s['attempts']} attempts" if s["attempts"] > 1 else ""
+    print(f"  [{ICONS[s['status']]}] step {s['n']}: {s['tool']}({args}) -> {s['status']}{tries} ({s['seconds']:.2f} s)")
+    if s["note"]:
+        print(f"      note: {s['note']}")
+    if s["status"] in ("error", "rejected"):
+        print(f"      {s['output'].splitlines()[0][:150]}")
 
 
-def answer(agent: Agent, question: str, quiet: bool) -> None:
+def run_one(agent: Agent, question: str, quiet: bool) -> None:
     print(f"\nQ: {question}\n")
-    result = agent.ask(question, on_step=None if quiet else print_step)
-    trace, usage = result.trace, result.trace.usage
-    print(f"\n{'=' * 70}\n{result.answer}\n{'=' * 70}")
-    if result.hit_step_limit:
-        print("(stopped at the tool-call limit)")
-    print(f"tools: {trace.tool_seconds:.1f}s | llm: {usage.llm_seconds:.1f}s | total: {trace.seconds:.1f}s | "
-          f"calls: {usage.calls} | tokens: {usage.input_tokens} in / {usage.output_tokens} out | "
-          f"model: {usage.model_used} | est. cost ${result.cost_usd:.4f}")
-    print(f"trace: {result.trace_path}")
+    r = agent.ask(question, on_step=None if quiet else print_step)
+    limit = "\n(stopped at the tool-call limit)" if r.hit_step_limit else ""
+    print(f"\n{'=' * 70}\n{r.answer}\n{'=' * 70}{limit}")
+    print(f"tools: {r.tool_seconds:.1f}s | llm: {r.llm_seconds:.1f}s | total: {r.seconds:.1f}s | calls: {r.calls} | "
+          f"tokens: {r.input_tokens} in / {r.output_tokens} out | model: {r.model_used}\ntrace: {r.trace_path}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Multi-tool research assistant agent")
-    parser.add_argument("question", nargs="*", help="question to answer (omit for interactive mode)")
-    parser.add_argument("-q", "--quiet", action="store_true", help="hide the step-by-step tool log")
-    args = parser.parse_args()
+    raw = sys.argv[1:]
+    quiet = "-q" in raw or "--quiet" in raw
+    question = " ".join(a for a in raw if a not in ("-q", "--quiet")).strip()
     agent = Agent()
-
-    if args.question:
-        answer(agent, " ".join(args.question), args.quiet)
-        return
-
+    if question:
+        return run_one(agent, question, quiet)
     print("Research assistant. Type a question, or 'quit'.")
-    while True:
-        try:
-            question = input("\n> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
-        if question.lower() in {"quit", "exit"}:
-            break
-        if question:
+    while (q := input("\n> ").strip()).lower() not in {"quit", "exit"}:
+        if q:
             try:
-                answer(agent, question, args.quiet)
+                run_one(agent, q, quiet)
             except Exception as e:
                 print(f"error: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (EOFError, KeyboardInterrupt):
+        print()

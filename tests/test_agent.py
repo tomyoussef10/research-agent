@@ -1,229 +1,256 @@
 import json
 import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from agent import Agent
-from agent.core import extract_cited_ids
-from agent.tools import ToolSpec, run_python
+import httpx2
+import pytest
+import requests
+from google.genai import errors, types
 
-from .fakes import FakeSearch, ScriptedLLM, config, toolset
+from agent import Agent, ToolError, build_index, extract_cited_ids, run_python, search_papers, web_search
 
-
-def make_agent(tmp_path, llm, *tools, sleeps=None, **cfg):
-    return Agent(config(tmp_path, **cfg), llm=llm, tools=toolset(*tools),
-                 sleep=(sleeps.append if sleeps is not None else lambda s: None))
-
-
-PYTHON = ToolSpec("run_python", "python", "code", "code", run_python)
-
-
-def test_parallel_calls_run_concurrently_and_answer_in_one_pass(tmp_path):
-    both_running = threading.Barrier(2, timeout=5)
-    papers = FakeSearch("search_papers", before=both_running.wait)
-    web = FakeSearch("web_search", before=both_running.wait)
-    llm = ScriptedLLM([("search_papers", {"query": "BERT"}), ("web_search", {"query": "MiniLM"})],
-                      final="BERT-base is 2x MiniLM [1, 2].")
-
-    result = make_agent(tmp_path, llm, papers, web).ask("ratio?")
-
-    assert papers.queries == ["BERT"] and web.queries == ["MiniLM"]
-    assert len(llm.requests) == 2
-    assert [r["content"].split("\n")[0] for r in llm.tool_results(1)] == [
-        "[1] search_papers page - https://search_papers.example/BERT",
-        "[2] web_search page - https://web_search.example/MiniLM"]
-    assert result.answer.endswith("Sources:\n[1] search_papers page - https://search_papers.example/BERT\n"
-                                  "[2] web_search page - https://web_search.example/MiniLM")
+ATTN, BERT, ADAM = "Attention Is All You Need", "BERT: Pre-training of Deep Bidirectional Transformers", "Adam"
+ROWS = [
+    (ATTN, 3, "The encoder is composed of a stack of N = 6 identical layers."),
+    (ATTN, 9, "Table 3: N dmodel dff h dk dv base 6 512 2048 8 64 64 big 6 1024 4096 16"),
+    (BERT, 4, "We report results on two model sizes: BERTBASE (L=12, H=768, A=12, Total Parameters=110M)."),
+    (ADAM, 2, "Good default settings are α = 0.001, β1 = 0.9, β2 = 0.999."),
+    *[("Filler Paper", n, f"Unrelated text about optimization and training number {n}.") for n in range(20)],
+]
+NOTE = "'web_search' was unavailable, so 'search_papers' was used instead."
 
 
-def test_citation_numbers_stay_the_same_across_tools_and_turns(tmp_path):
-    papers = FakeSearch("search_papers", sources={"a": ["https://x/A", "https://x/B"],
-                                                  "b": ["https://x/B", "https://x/C"]})
-    llm = ScriptedLLM([("search_papers", {"query": "a"})], [("search_papers", {"query": "b"})],
-                      final="C says so [3].")
-
-    result = make_agent(tmp_path, llm, papers).ask("q")
-
-    second = llm.tool_results(2)[0]["content"]
-    assert second.startswith("[2] search_papers page - https://x/B")
-    assert "[3] search_papers page - https://x/C" in second
-    assert result.answer == "C says so [3].\n\nSources:\n[3] search_papers page - https://x/C"
-    assert [s.sources for s in result.trace.steps] == [[1, 2], [2, 3]]
+@pytest.fixture
+def db(tmp_path):
+    build_index(tmp_path / "papers.sqlite", ROWS)
+    return tmp_path / "papers.sqlite"
 
 
-def test_grouped_and_ranged_citations_all_reach_the_source_list(tmp_path):
-    urls = [f"https://x/{n}" for n in range(1, 6)]
-    papers = FakeSearch("search_papers", sources={"q": urls})
-    llm = ScriptedLLM([("search_papers", {"query": "q"})], final="One [1, 3], two [2-4], again [3]. Not a source [9].")
-
-    answer = make_agent(tmp_path, llm, papers).ask("q").answer
-
-    assert extract_cited_ids("x [1, 3] y [2-4] z [3] [5–6]") == [1, 3, 2, 4, 5, 6]
-    listed = answer.split("Sources:\n")[1].splitlines()
-    assert listed == [f"[{n}] search_papers page - https://x/{n}" for n in (1, 2, 3, 4)]
-
-
-def test_step_limit_forces_a_final_answer_from_the_evidence(tmp_path):
-    web = FakeSearch("web_search")
-    llm = ScriptedLLM(*[[("web_search", {"query": f"q{i}"})] for i in range(10)], final="best effort [1].")
-
-    result = make_agent(tmp_path, llm, web, max_tool_calls=3).ask("q")
-
-    assert result.hit_step_limit and len(result.trace.steps) == 3
-    assert [r["force_answer"] for r in llm.requests] == [False, False, False, True]
-    assert result.answer.startswith("best effort [1].")
+@pytest.mark.parametrize("query,location,fact", [
+    ("Transformer d_model base", f"{ATTN}, p. 9", "512"),
+    ("BERT-base total parameters", f"{BERT}, p. 4", "110M"),
+    ("Adam default beta2", f"{ADAM}, p. 2", "0.999"),
+    ("How many layers are in the Transformer encoder?", f"{ATTN}, p. 3", "N = 6"),
+    ('"BERT-base" AND NOT (OR) total:parameters', f"{BERT}, p. 4", "110M"),
+])
+def test_paper_search_finds_passage_and_page(db, query, location, fact):
+    _, found_at, text = search_papers(query, db)[0]
+    assert found_at == location and fact in text
 
 
-def test_extra_calls_past_the_limit_are_refused_not_run(tmp_path):
-    web = FakeSearch("web_search")
-    llm = ScriptedLLM([("web_search", {"query": f"q{i}"}) for i in range(4)])
-
-    result = make_agent(tmp_path, llm, web, max_tool_calls=2).ask("q")
-
-    assert web.queries == ["q0", "q1"] and result.hit_step_limit
-    assert [r["is_error"] for r in llm.tool_results(1)] == [False, False, True, True]
+@pytest.mark.parametrize("query", ["all-MiniLM-L6-v2 training embedding dimension", "xqzv plorbt", "the of and"])
+def test_paper_search_empty_for_out_of_corpus(db, query):
+    assert search_papers(query, db) == []
 
 
-def test_trace_is_saved_as_json(tmp_path):
-    llm = ScriptedLLM([("web_search", {"query": "x"})], final="x is y [1].")
-
-    result = make_agent(tmp_path, llm, FakeSearch("web_search")).ask("what is x?")
-
-    saved = json.loads(result.trace_path.read_text())
-    assert saved["question"] == "what is x?" and saved["answer"] == result.answer
-    assert saved["steps"][0]["tool"] == "web_search" and saved["steps"][0]["sources"] == [1]
-    assert saved["sources"] == [{"id": 1, "title": "web_search page", "location": "https://web_search.example/x"}]
-    assert saved["usage"]["calls"] == 2
+def test_paper_index_rebuild_and_missing(db, tmp_path):
+    assert build_index(db, ROWS[:2]) == 2 and search_papers("BERT-base parameters", db) == []
+    with pytest.raises(ToolError, match="ingest_papers"):
+        search_papers("BERT", tmp_path / "missing.sqlite")
 
 
-def test_one_agent_answers_several_questions_with_fresh_guards(tmp_path):
-    web = FakeSearch("web_search")
-    llm = ScriptedLLM([("web_search", {"query": "x"})], "first", [("web_search", {"query": "x"})], "second")
-    agent = make_agent(tmp_path, llm, web)
+def test_run_python_output_and_errors():
+    assert run_python("print(175e9 / 340e6)").startswith("514.7")
+    assert len(run_python("print('x' * 10_000)")) < 4100
+    assert run_python("x = 2 + 2") == ""
+    for code, msg in [("print(", "SyntaxError"), ("print(1 / 0)", "ZeroDivisionError"),
+                      ("while True: pass", "longer than 1 s"),
+                      ("import socket\nsocket.create_connection(('example.org', 80))", "network access is disabled")]:
+        with pytest.raises(ToolError, match=msg):
+            run_python(code, timeout=1)
 
+
+def http_reply(status=200, payload=None, text=""):
+    js = Mock(return_value=payload) if payload is not None else Mock(side_effect=ValueError("not JSON"))
+    return Mock(status_code=status, text=text, json=js)
+
+
+def test_web_search_success_and_errors(monkeypatch):
+    post = Mock(return_value=http_reply(payload={"results": [
+        {"title": "MiniLM", "url": "https://hf.co/minilm", "content": "384-dim"}, {"title": "empty", "url": "https://x"}]}))
+    monkeypatch.setattr(requests, "post", post)
+    assert web_search("MiniLM dim", api_key="k") == [("MiniLM", "https://hf.co/minilm", "384-dim")]
+    assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer k"
+    post.return_value = http_reply(payload={"results": []})
+    assert web_search("q", api_key="k") == []
+    for fail, retryable in [(requests.Timeout("slow"), True), (requests.ConnectionError("down"), True),
+                            (http_reply(503), True), (http_reply(429), True), (http_reply(200, payload=None), True),
+                            (http_reply(200, payload=["list"]), True), (http_reply(200, payload={"results": "bad"}), True),
+                            (http_reply(401, text="bad key"), False)]:
+        post.side_effect = [fail]
+        with pytest.raises(ToolError) as err:
+            web_search("q", api_key="k")
+        assert err.value.retryable is retryable
+    post.reset_mock(side_effect=True)
+    with pytest.raises(ToolError, match="TAVILY_API_KEY") as err:
+        web_search("q", api_key="")
+    assert not err.value.retryable and not post.called
+
+
+def reply(*parts):
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=list(parts)))],
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=10, candidates_token_count=5, thoughts_token_count=2))
+
+
+def busy(code):
+    return (errors.ClientError if code < 500 else errors.ServerError)(code, {"error": {"code": code}})
+
+
+class FakeGemini:
+    def __init__(self, *turns, final="final answer"):
+        self.turns, self.final, self.requests, self.models = list(turns), final, [], self
+
+    def generate_content(self, model, contents, config):
+        self.requests.append(SimpleNamespace(model=model, contents=list(contents), config=config))
+        turn = self.final if config.tool_config.function_calling_config.mode == "NONE" else (
+            self.turns.pop(0) if self.turns else self.final)
+        if isinstance(turn, Exception):
+            raise turn
+        if isinstance(turn, str):
+            return reply(types.Part(text=turn))
+        if isinstance(turn, list):
+            return reply(*[types.Part(function_call=types.FunctionCall(id=f"fc{n}", name=n_, args=a))
+                           for n, (n_, a) in enumerate(turn)])
+        return turn
+
+    def results(self, req):
+        return [p.function_response.response for p in self.requests[req].contents[-1].parts if p.function_response]
+
+
+class FakeTool:
+    def __init__(self, name, fail_times=0, retryable=True, empty=False, sources=None, before=None):
+        self.__name__, self.fail_times, self.retryable, self.empty = name, fail_times, retryable, empty
+        self.sources, self.before, self.queries = sources or {}, before, []
+
+    def __call__(self, query):
+        self.queries.append(query)
+        if self.before:
+            self.before()
+        if len(self.queries) <= self.fail_times:
+            raise ToolError("simulated outage", retryable=self.retryable)
+        urls = [] if self.empty else self.sources.get(query, [f"https://{self.__name__}.example/{query}"])
+        return [(f"{self.__name__} page", u, f"{self.__name__} says {query}") for u in urls]
+
+
+def make_agent(tmp_path, gemini, *tools, sleeps=None, **kw):
+    opts = {"trace_dir": tmp_path, "fail_tools": (), "max_tool_calls": 6, "retries": 2, "backoff": 1.0,
+            "model": "main", "fallback_models": ("backup",)} | kw
+    return Agent(client=gemini, tools={t.__name__: t for t in tools},
+                 sleep=(sleeps.append if sleeps is not None else lambda s: None), **opts)
+
+
+def test_parallel_calls_and_gemini_round_trip(tmp_path):
+    barrier = threading.Barrier(2, timeout=5)
+    papers, web = FakeTool("search_papers", before=barrier.wait), FakeTool("web_search", before=barrier.wait)
+    calls = reply(
+        types.Part(text="plan", thought=True),
+        types.Part(function_call=types.FunctionCall(id="fc-1", name="search_papers", args={"query": "BERT"}),
+                   thought_signature=b"signed"),
+        types.Part(function_call=types.FunctionCall(name="web_search", args={"query": "MiniLM"})))
+    gemini = FakeGemini(calls, final="BERT is 2x MiniLM [1, 2].")
+    res = make_agent(tmp_path, gemini, papers, web).ask("ratio?")
+    assert papers.queries == ["BERT"] and web.queries == ["MiniLM"] and len(gemini.requests) == 2
+    assert gemini.requests[1].contents[1] is calls.candidates[0].content
+    assert [(p.function_response.id, p.function_response.name) for p in gemini.requests[1].contents[2].parts] == [
+        ("fc-1", "search_papers"), (None, "web_search")]
+    assert res.answer.endswith("Sources:\n[1] search_papers page - https://search_papers.example/BERT\n"
+                               "[2] web_search page - https://web_search.example/MiniLM")
+    assert (res.calls, res.input_tokens, res.output_tokens) == (2, 20, 14)
+
+
+def test_canonical_citations_and_range_parsing(tmp_path):
+    papers = FakeTool("search_papers", sources={"a": ["https://x/A", "https://x/B"], "b": ["https://x/B", "https://x/C"]})
+    gemini = FakeGemini([("search_papers", {"query": "a"})], [("search_papers", {"query": "b"})], final="C [3, 1]. [9].")
+    res = make_agent(tmp_path, gemini, papers).ask("q")
+    assert gemini.results(2)[0]["result"].startswith("[2] search_papers page - https://x/B")
+    assert res.answer.endswith("Sources:\n[1] search_papers page - https://x/A\n[3] search_papers page - https://x/C")
+    assert [s["sources"] for s in res.steps] == [[1, 2], [2, 3]]
+    huge = 999999999999999999999999
+    assert extract_cited_ids(f"x [1, 3] y [2-4] [5–6] [1-{huge}]") == [1, 3, 2, 4, 5, 6, huge]
+
+
+def test_step_limit_and_agent_reuse_with_saved_trace(tmp_path):
+    web = FakeTool("web_search")
+    gemini = FakeGemini([("web_search", {"query": "q0"})], [("web_search", {"query": f"q{i}"}) for i in (1, 2, 3)],
+                        final="best [1].")
+    res = make_agent(tmp_path, gemini, web, max_tool_calls=3).ask("q")
+    assert web.queries == ["q0", "q1", "q2"] and res.hit_step_limit and len(res.steps) == 3
+    assert [r.config.tool_config.function_calling_config.mode for r in gemini.requests] == ["AUTO", "AUTO", "NONE"]
+    web2 = FakeTool("web_search")
+    gemini2 = FakeGemini([("web_search", {"query": "x"})], "x [1].", [("web_search", {"query": "x"})], "", "z")
+    agent = make_agent(tmp_path, gemini2, web2)
+    first, second = agent.ask("what is x?"), agent.ask("q2")
+    assert web2.queries == ["x", "x"] and second.answer == "z" and second.calls == 3
+    saved = json.loads(first.trace_path.read_text())
+    assert saved["question"] == "what is x?" and saved["steps"][0]["sources"] == [1]
+    assert saved["usage"]["calls"] == 2 and saved["usage"]["model_used"] == "main"
+
+
+def test_retries_circuit_breaker_fallback_and_disclosure(tmp_path):
+    web, sleeps = FakeTool("web_search", fail_times=2), []
+    res = make_agent(tmp_path, FakeGemini([("web_search", {"query": "q"})]), web, sleeps=sleeps).ask("q")
+    assert len(web.queries) == 3 and sleeps == [1.0, 2.0] and res.steps[0]["attempts"] == 3
+
+    web, papers, sleeps = FakeTool("web_search", fail_times=99), FakeTool("search_papers"), []
+    gemini = FakeGemini([("web_search", {"query": "a"})], [("web_search", {"query": "b"})], final="It is 4 [1].")
+    res = make_agent(tmp_path, gemini, web, papers, sleeps=sleeps).ask("q")
+    assert web.queries == ["a", "a", "a"] and papers.queries == ["a", "b"] and sleeps == [1.0, 2.0]
+    assert [(s["tool"], s["status"], s["attempts"]) for s in res.steps] == [
+        ("web_search", "error", 3), ("search_papers", "fallback", 1),
+        ("web_search", "error", 0), ("search_papers", "fallback", 1)]
+    assert res.steps[1]["note"] == NOTE and "Note: web_search failed during this run" in res.answer
+
+    g2 = FakeGemini([("web_search", {"query": "q"})], final="Web search was unavailable; papers say 4 [1].")
+    assert "Note:" not in make_agent(tmp_path, g2, FakeTool("web_search", fail_times=99), FakeTool("search_papers")).ask("q").answer
+
+
+@pytest.mark.parametrize("papers,kw,statuses,web_err,key,prefix", [
+    ({}, {"fail_tools": ("web_search",)}, ["error", "fallback"], "injected failure", "result", f"NOTE: {NOTE}"),
+    ({"empty": True}, {}, ["error", "empty"], "simulated outage", "error", f"NOTE: {NOTE}"),
+    ({"fail_times": 99}, {}, ["error", "error"], "simulated outage", "error", "'web_search' and its fallback"),
+])
+def test_fallback_outcomes(tmp_path, papers, kw, statuses, web_err, key, prefix):
+    web = FakeTool("web_search", fail_times=99, retryable=False)
+    res = make_agent(tmp_path, FakeGemini([("web_search", {"query": "q"})]),
+                     web, FakeTool("search_papers", retryable=False, **papers), **kw).ask("q")
+    assert [s["status"] for s in res.steps] == statuses and res.steps[1]["note"] == NOTE
+    assert web_err in res.steps[0]["output"] and web.queries == ([] if kw else ["q"])
+
+
+def test_python_self_correction_and_invalid_call_rejection(tmp_path):
+    g1 = FakeGemini([("run_python", {"code": "print(1/0)"})], [("run_python", {"code": "print(6 * 7)"})], final="42")
+    r1 = make_agent(tmp_path, g1, run_python).ask("q")
+    assert "ZeroDivisionError" in g1.results(1)[0]["error"] and r1.answer == "42"
+
+    web = FakeTool("web_search")
+    g2 = FakeGemini([("calculator", {"x": "1"})], [("web_search", {"query": "Same  query"})],
+                    [("web_search", {"query": "same query"})], [("web_search", {"q": "x"})], [("web_search", {"query": "  "})])
+    r2 = make_agent(tmp_path, g2, web).ask("q")
+    errs = [g2.results(n)[0].get("error", "") for n in range(1, 6)]
+    assert "unknown tool" in errs[0] and errs[1] == "" and "already made" in errs[2]
+    assert "invalid arguments" in errs[3] and "invalid arguments" in errs[4]
+    assert web.queries == ["Same  query"] and [s["status"] for s in r2.steps].count("rejected") == 4
+
+
+@pytest.mark.parametrize("failure", [busy(503), busy(429), httpx2.ConnectTimeout("slow")])
+def test_gemini_model_fallback_and_errors(tmp_path, failure):
+    g, sleeps = FakeGemini(failure, failure, "a", "b"), []
+    agent = make_agent(tmp_path, g, sleeps=sleeps)
     first, second = agent.ask("q1"), agent.ask("q2")
-
-    assert web.queries == ["x", "x"]
-    assert (first.answer, second.answer) == ("first", "second")
-    assert [s.sources for s in second.trace.steps] == [[1]]
+    assert [r.model for r in g.requests] == ["main", "main", "backup", "backup"]
+    assert (first.answer, second.answer, first.model_used, sleeps) == ("a", "b", "backup", [2.0])
 
 
-def test_retries_with_exponential_backoff(tmp_path):
-    web, sleeps = FakeSearch("web_search", fail_times=2), []
-    result = make_agent(tmp_path, ScriptedLLM([("web_search", {"query": "q"})]), web, sleeps=sleeps).ask("q")
-
-    assert len(web.queries) == 3 and sleeps == [1.0, 2.0]
-    assert result.trace.steps[0].status == "ok" and result.trace.steps[0].attempts == 3
-
-
-def test_dead_tool_falls_back_and_the_answer_discloses_it(tmp_path):
-    web = FakeSearch("web_search", fallback="search_papers", fail_times=99)
-    papers = FakeSearch("search_papers", fallback="web_search")
-    llm = ScriptedLLM([("web_search", {"query": "q"})], final="The answer is 4 [1].")
-
-    result = make_agent(tmp_path, llm, web, papers).ask("q")
-
-    assert [(s.tool, s.status) for s in result.trace.steps] == [("web_search", "error"), ("search_papers", "fallback")]
-    assert result.trace.steps[1].note == "'web_search' was unavailable, so 'search_papers' was used instead."
-    assert llm.tool_results(1)[0]["content"].startswith("NOTE: 'web_search' was unavailable")
-    assert "Note: web_search failed during this run" in result.answer
-    assert result.trace.tools_used() == ["search_papers"]
-
-
-def test_no_extra_disclosure_when_the_answer_already_mentions_the_tool(tmp_path):
-    web = FakeSearch("web_search", fallback="search_papers", fail_times=99)
-    llm = ScriptedLLM([("web_search", {"query": "q"})], final="Web search was unavailable; papers say 4 [1].")
-
-    answer = make_agent(tmp_path, llm, web, FakeSearch("search_papers")).ask("q").answer
-
-    assert "Note:" not in answer
-
-
-def test_a_dead_tool_is_not_retried_again_in_the_same_run(tmp_path):
-    web, sleeps = FakeSearch("web_search", fallback="search_papers", fail_times=99), []
-    papers = FakeSearch("search_papers")
-    llm = ScriptedLLM([("web_search", {"query": "a"})], [("web_search", {"query": "b"})])
-
-    result = make_agent(tmp_path, llm, web, papers, sleeps=sleeps).ask("q")
-
-    assert web.queries == ["a", "a", "a"] and sleeps == [1.0, 2.0]
-    assert papers.queries == ["a", "b"]
-    assert [s.status for s in result.trace.steps] == ["error", "fallback", "error", "fallback"]
-    assert result.trace.steps[2].attempts == 0
-
-
-def test_empty_fallback_keeps_its_note(tmp_path):
-    web = FakeSearch("web_search", fallback="search_papers", fail_times=99, retryable=False)
-    papers = FakeSearch("search_papers", empty=True)
-    llm = ScriptedLLM([("web_search", {"query": "q"})])
-
-    result = make_agent(tmp_path, llm, web, papers).ask("q")
-
-    step = result.trace.steps[1]
-    assert (step.status, step.note) == ("empty", "'web_search' was unavailable, so 'search_papers' was used instead.")
-    reply = llm.tool_results(1)[0]
-    assert reply["is_error"] and reply["content"].startswith("NOTE: 'web_search' was unavailable")
-
-
-def test_both_search_tools_down(tmp_path):
-    web = FakeSearch("web_search", fallback="search_papers", fail_times=99, retryable=False)
-    papers = FakeSearch("search_papers", fallback="web_search", fail_times=99, retryable=False)
-    llm = ScriptedLLM([("web_search", {"query": "q"})], final="Both searches failed.")
-
-    result = make_agent(tmp_path, llm, web, papers).ask("q")
-
-    assert "both failed" in llm.tool_results(1)[0]["content"]
-    assert result.trace.steps[1].note and result.trace.steps[1].status == "error"
-
-
-def test_injected_failure_uses_the_fallback(tmp_path):
-    llm = ScriptedLLM([("web_search", {"query": "q"})])
-    result = make_agent(tmp_path, llm, FakeSearch("web_search", fallback="search_papers"),
-                        FakeSearch("search_papers"), fail_tools=frozenset({"web_search"})).ask("q")
-
-    assert [s.status for s in result.trace.steps] == ["error", "fallback"]
-    assert "injected failure" in result.trace.steps[0].output
-
-
-def test_python_errors_go_back_to_the_model_so_it_can_fix_its_code(tmp_path):
-    llm = ScriptedLLM([("run_python", {"code": "print(1/0)"})], [("run_python", {"code": "print(6 * 7)"})],
-                      final="42")
-
-    result = make_agent(tmp_path, llm, PYTHON).ask("q")
-
-    assert "ZeroDivisionError" in llm.tool_results(1)[0]["content"]
-    assert [s.status for s in result.trace.steps] == ["error", "ok"] and result.trace.steps[1].output == "42"
-    assert result.answer == "42"
-
-
-def test_duplicate_call_is_blocked(tmp_path):
-    web = FakeSearch("web_search")
-    llm = ScriptedLLM([("web_search", {"query": "Same  query"})], [("web_search", {"query": "same query"})])
-
-    result = make_agent(tmp_path, llm, web).ask("q")
-
-    assert web.queries == ["Same  query"]
-    assert "already made this exact call" in llm.tool_results(2)[0]["content"]
-    assert result.trace.steps[1].status == "rejected"
-
-
-def test_bad_arguments_are_rejected_then_the_tool_is_blocked(tmp_path):
-    web = FakeSearch("web_search")
-    llm = ScriptedLLM([("web_search", {"q": "x"})], [("web_search", {"query": "  "})],
-                      [("web_search", {"query": "fine"})])
-
-    result = make_agent(tmp_path, llm, web).ask("q")
-
-    assert "invalid arguments" in llm.tool_results(1)[0]["content"]
-    assert "too many times" in llm.tool_results(3)[0]["content"]
-    assert web.queries == [] and {s.status for s in result.trace.steps} == {"rejected"}
-
-
-def test_unknown_tool_is_rejected(tmp_path):
-    llm = ScriptedLLM([("calculator", {"x": "1"})])
-    make_agent(tmp_path, llm, FakeSearch("web_search")).ask("q")
-    assert "unknown tool 'calculator'" in llm.tool_results(1)[0]["content"]
-
-
-def test_huge_citation_range_does_not_overflow():
-    from agent.core import extract_cited_ids
-    assert extract_cited_ids("See [1-999999999999999999999999] and [2, 4-5].") == [
-        1, 999999999999999999999999, 2, 4, 5]
+def test_gemini_retry_recovery_and_fatal_errors(tmp_path):
+    g, sleeps = FakeGemini(busy(500), "ok"), []
+    assert make_agent(tmp_path, g, sleeps=sleeps).ask("q").model_used == "main" and sleeps == [2.0]
+    for fails in ([busy(400)], [busy(503)] * 4):
+        g_err = FakeGemini(*fails)
+        with pytest.raises(errors.APIError):
+            make_agent(tmp_path, g_err).ask("q")
+        assert len(g_err.requests) == len(fails)
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        Agent(api_key="", tools={})
