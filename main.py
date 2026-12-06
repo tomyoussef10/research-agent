@@ -9,32 +9,33 @@ from __future__ import annotations
 import argparse
 import sys
 
-from agent import Config, Step, ask
+from agent import Agent, Step
+
+ICONS = {"ok": "+", "fallback": "~", "empty": "o", "error": "x", "rejected": "!"}
 
 
 def print_step(step: Step) -> None:
-    icon = {"ok": "+", "fallback": "~", "empty": "o", "error": "x", "rejected": "!"}.get(step.status, "?")
     args = ", ".join(f"{k}={v!r}"[:90] for k, v in step.args.items())
-    print(f"  [{icon}] step {step.n}: {step.tool}({args}) -> {step.status}"
-          + (f" after {step.attempts} attempts" if step.attempts > 1 else ""))
+    retries = f" after {step.attempts} attempts" if step.attempts > 1 else ""
+    print(f"  [{ICONS[step.status]}] step {step.n}: {step.tool}({args}) -> {step.status}{retries}"
+          f" ({step.seconds:.2f} s)")
     if step.note:
         print(f"      note: {step.note}")
     if step.status in ("error", "rejected"):
         print(f"      {step.output.splitlines()[0][:150]}")
 
 
-def answer_one(question: str, cfg: Config, quiet: bool) -> None:
+def answer(agent: Agent, question: str, quiet: bool) -> None:
     print(f"\nQ: {question}\n")
-    result, usage = ask(question, cfg, on_step=None if quiet else print_step)
-    print("\n" + "=" * 70)
-    print(result.answer)
-    print("=" * 70)
+    result = agent.ask(question, on_step=None if quiet else print_step)
+    trace, usage = result.trace, result.trace.usage
+    print(f"\n{'=' * 70}\n{result.answer}\n{'=' * 70}")
     if result.hit_step_limit:
         print("(stopped at the tool-call limit)")
-    print(f"tools used: {', '.join(result.log.tools_used()) or 'none'} | "
-          f"tokens: {usage.get('input_tokens', 0)} in / {usage.get('output_tokens', 0)} out | "
-          f"est. cost ${usage.get('cost_usd', 0):.4f}")
-    print(f"trace saved to {usage.get('trace')}")
+    print(f"tools: {trace.tool_seconds:.1f}s | llm: {usage.llm_seconds:.1f}s | total: {trace.seconds:.1f}s | "
+          f"calls: {usage.calls} | tokens: {usage.input_tokens} in / {usage.output_tokens} out | "
+          f"model: {usage.model_used} | est. cost ${result.cost_usd:.4f}")
+    print(f"trace: {result.trace_path}")
 
 
 def main() -> None:
@@ -42,25 +43,25 @@ def main() -> None:
     parser.add_argument("question", nargs="*", help="question to answer (omit for interactive mode)")
     parser.add_argument("-q", "--quiet", action="store_true", help="hide the step-by-step tool log")
     args = parser.parse_args()
-    cfg = Config()
+    agent = Agent()
 
     if args.question:
-        answer_one(" ".join(args.question), cfg, args.quiet)
+        answer(agent, " ".join(args.question), args.quiet)
         return
 
     print("Research assistant. Type a question, or 'quit'.")
     while True:
         try:
-            q = input("\n> ").strip()
+            question = input("\n> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break
-        if q.lower() in {"quit", "exit"}:
+        if question.lower() in {"quit", "exit"}:
             break
-        if q:
+        if question:
             try:
-                answer_one(q, cfg, args.quiet)
-            except Exception as e:  # keep the session alive on API errors
+                answer(agent, question, args.quiet)
+            except Exception as e:
                 print(f"error: {e}", file=sys.stderr)
 
 

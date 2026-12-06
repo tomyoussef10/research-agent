@@ -1,6 +1,9 @@
 .env
 __pycache__/
 .pytest_cache/
+.venv/
+.audit/
 data/chroma/
 data/papers/
-.venv/
+data/papers.sqlite*
+traces/eval/

@@ -1,49 +1,67 @@
-"""Test doubles: a scripted LLM and simple fake tools. No network or API keys needed."""
-
 from __future__ import annotations
 
-from agent.llm import LLMReply, Usage
-from agent.tools.base import Source, Tool, ToolError, ToolResult
+import copy
+
+from agent import Config
+from agent.llm import LLMReply
+from agent.tools import Passage, Source, ToolError, ToolOutput, ToolSpec
+
+
+def config(tmp_path, **overrides) -> Config:
+    settings = {"trace_dir": tmp_path, "fail_tools": frozenset(), "max_tool_calls": 6, "retries": 2,
+                "backoff_seconds": 1.0}
+    return Config(**(settings | overrides))
 
 
 class ScriptedLLM:
-    """Replays tool calls in order, then says it is done. The synthesizer call gets `final`."""
+    """Replays turns in order. A turn is a list of (tool, args) calls made together, or a text answer.
+    After the last turn, or when the agent forces an answer, it replies with `final`."""
 
-    def __init__(self, tool_calls: list[tuple[str, dict]], final: str = "final answer"):
-        self.tool_calls = list(tool_calls)
+    def __init__(self, *turns: list[tuple[str, dict]] | str, final: str = "final answer"):
+        self.turns = list(turns)
         self.final = final
-        self.usage = Usage()
         self.requests: list[dict] = []
         self._n = 0
 
-    def create(self, system, messages, tools=None):
-        self.requests.append({"system": system, "messages": list(messages), "tools": tools})
-        self.usage.calls += 1
-        if tools is None:  # synthesizer
-            return LLMReply(blocks=[{"type": "text", "text": self.final}], stop_reason="end_turn")
-        if self.tool_calls:
-            name, args = self.tool_calls.pop(0)
+    def create(self, system, messages, tools, force_answer=False):
+        self.requests.append({"messages": copy.deepcopy(messages), "force_answer": force_answer})
+        turn = self.turns.pop(0) if self.turns else self.final
+        if isinstance(turn, str) or force_answer:
+            return LLMReply([{"type": "text", "text": turn if isinstance(turn, str) else self.final}], "end_turn")
+        blocks = []
+        for name, args in turn:
             self._n += 1
-            return LLMReply(blocks=[{"type": "tool_use", "id": f"t{self._n}", "name": name, "input": args}],
-                            stop_reason="tool_use")
-        return LLMReply(blocks=[{"type": "text", "text": "done"}], stop_reason="end_turn")
+            blocks.append({"type": "tool_use", "id": f"t{self._n}", "name": name, "input": args})
+        return LLMReply(blocks, "tool_use")
+
+    def tool_results(self, turn: int) -> list[dict]:
+        """The tool_result blocks the LLM received before making request number `turn` (0-based)."""
+        return [b for b in self.requests[turn]["messages"][-1]["content"] if b["type"] == "tool_result"]
 
 
-class FakeSearch(Tool):
-    input_schema = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+class FakeSearch:
+    def __init__(self, name: str, fallback: str | None = None, fail_times: int = 0, retryable: bool = True,
+                 empty: bool = False, sources: dict[str, list[str]] | None = None, before=None):
+        self.name, self.fail_times, self.retryable, self.empty = name, fail_times, retryable, empty
+        self.sources = sources or {}
+        self.before = before
+        self.queries: list[str] = []
+        self.spec = ToolSpec(name, f"fake {name}", "query", "query", self.run, retryable=retryable,
+                             fallback=fallback)
 
-    def __init__(self, name: str, fail_times: int = 0, retryable: bool = True, empty: bool = False):
-        self.name = name
-        self.retryable_errors = retryable
-        self.fail_times = fail_times
-        self.empty = empty
-        self.calls = 0
-
-    def run(self, args):
-        self.calls += 1
-        if self.calls <= self.fail_times:
-            raise ToolError("simulated outage", retryable=self.retryable_errors)
+    def run(self, query: str) -> ToolOutput:
+        self.queries.append(query)
+        if self.before:
+            self.before()
+        if len(self.queries) <= self.fail_times:
+            raise ToolError("simulated outage", retryable=self.retryable)
         if self.empty:
-            return ToolResult(content="nothing", empty=True)
-        return ToolResult(content=f"{self.name} result for {args['query']}",
-                          sources=[Source(title=f"{self.name} doc", location=f"https://example.org/{self.name}")])
+            return ToolOutput("nothing found", empty=True)
+        urls = self.sources.get(query, [f"https://{self.name}.example/{query}"])
+        return ToolOutput(passages=[Passage(Source(f"{self.name} page", url), f"{self.name} says {query}")
+                                    for url in urls])
+
+
+def toolset(*tools: FakeSearch | ToolSpec) -> dict[str, ToolSpec]:
+    specs = [getattr(t, "spec", t) for t in tools]
+    return {s.name: s for s in specs}

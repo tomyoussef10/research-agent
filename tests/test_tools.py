@@ -1,91 +1,141 @@
 import pytest
+import requests
 
-from agent.tools import PaperSearchTool, PythonExecTool, ToolError, check_args
-from agent.tools.paper_db import Passage
+from agent import tools
+from agent.tools import PaperIndex, ToolError, run_python, web_search
 
 
-# ---- run_python (runs for real) --------------------------------------------
+ROWS = [
+    ("Attention Is All You Need", 3, "The encoder is composed of a stack of N = 6 identical layers."),
+    ("Attention Is All You Need", 9, "Table 3: N dmodel dff h dk dv base 6 512 2048 8 64 64 big 6 1024 4096 16"),
+    ("BERT: Pre-training of Deep Bidirectional Transformers", 4,
+     "We report results on two model sizes: BERTBASE (L=12, H=768, A=12, Total Parameters=110M)."),
+    ("Adam: A Method for Stochastic Optimization", 2, "Good default settings are α = 0.001, β1 = 0.9, β2 = 0.999."),
+    *[("Filler Paper", n, f"Unrelated text about optimization and training number {n}.") for n in range(20)],
+]
+
+
+@pytest.fixture
+def index(tmp_path):
+    PaperIndex.build(tmp_path / "papers.sqlite", ROWS)
+    return PaperIndex(tmp_path / "papers.sqlite")
+
+
+@pytest.mark.parametrize("query,location,fact", [
+    ("Transformer d_model base", "Attention Is All You Need, p. 9", "512"),
+    ("BERT-base total parameters", "BERT: Pre-training of Deep Bidirectional Transformers, p. 4", "110M"),
+    ("Adam default beta2", "Adam: A Method for Stochastic Optimization, p. 2", "0.999"),
+    ("How many layers are in the Transformer encoder?", "Attention Is All You Need, p. 3", "N = 6"),
+])
+def test_paper_search_finds_the_passage_and_cites_its_page(index, query, location, fact):
+    top = index.search(query).passages[0]
+    assert top.source.location == location and fact in top.text
+
+
+@pytest.mark.parametrize("query", ["all-MiniLM-L6-v2 output embedding dimension", "xqzv plorbt", "the of and"])
+def test_paper_search_is_empty_for_things_the_papers_never_mention(index, query):
+    assert index.search(query).empty
+
+
+def test_paper_index_rebuild_replaces_the_old_index(tmp_path):
+    path = tmp_path / "papers.sqlite"
+    PaperIndex.build(path, ROWS)
+    assert PaperIndex.build(path, ROWS[:2]) == 2
+    assert PaperIndex(path).search("BERT-base parameters").empty
+
+
+def test_missing_paper_index_is_a_tool_error(tmp_path):
+    with pytest.raises(ToolError, match="ingest_papers"):
+        PaperIndex(tmp_path / "missing.sqlite").search("BERT")
+
 
 def test_python_prints_result():
-    assert PythonExecTool().run({"code": "print(175e9 / 340e6)"}).content.startswith("514.7")
+    assert run_python("print(175e9 / 340e6)").text.startswith("514.7")
 
 
-def test_python_error_is_reported():
-    with pytest.raises(ToolError, match="ZeroDivisionError"):
-        PythonExecTool().run({"code": "print(1/0)"})
+def test_python_without_output_is_empty():
+    assert run_python("x = 2 + 2").empty
+
+
+def test_python_errors_are_reported():
+    with pytest.raises(ToolError, match="SyntaxError"):
+        run_python("print(")
 
 
 def test_python_timeout():
     with pytest.raises(ToolError, match="longer than 1 s"):
-        PythonExecTool(timeout=1).run({"code": "while True: pass"})
+        run_python("while True: pass", timeout=1)
 
 
-def test_python_no_output_is_empty():
-    assert PythonExecTool().run({"code": "x = 2 + 2"}).empty
-
-
-def test_python_network_blocked():
+def test_python_network_is_blocked():
     with pytest.raises(ToolError, match="network access is disabled"):
-        PythonExecTool().run({"code": "import socket\nsocket.create_connection(('example.org', 80))"})
+        run_python("import socket\nsocket.create_connection(('example.org', 80))")
 
 
-# ---- search_papers (fake store) --------------------------------------------
-
-class FakeStore:
-    def __init__(self, passages):
-        self.passages = passages
-
-    def query(self, text, k):
-        return self.passages[:k]
+def test_python_output_is_capped():
+    assert len(run_python("print('x' * 10_000)").text) < 4100
 
 
-def test_papers_filters_low_scores():
-    tool = PaperSearchTool(FakeStore([Passage("BERT-base has 110M parameters", "BERT", 4, 0.62),
-                                      Passage("unrelated", "ResNet", 1, 0.10)]), min_score=0.35)
-    result = tool.run({"query": "BERT size"})
-    assert "110M" in result.content and "unrelated" not in result.content
-    assert [s.location for s in result.sources] == ["BERT, p. 4"]
+class FakeResponse:
+    def __init__(self, status=200, payload=None, text=""):
+        self.status_code, self.payload, self.text = status, payload, text
+
+    def json(self):
+        if self.payload is None:
+            raise ValueError("not JSON")
+        return self.payload
 
 
-def test_papers_nothing_relevant_is_empty():
-    tool = PaperSearchTool(FakeStore([Passage("x", "A", 1, 0.1)]), min_score=0.35)
-    assert tool.run({"query": "q"}).empty
+@pytest.fixture
+def http(monkeypatch):
+    sent = []
+
+    def respond_with(response):
+        def post(url, **kwargs):
+            sent.append(kwargs)
+            if isinstance(response, Exception):
+                raise response
+            return response
+        monkeypatch.setattr(tools.requests, "post", post)
+        return sent
+    return respond_with
 
 
-# ---- argument checking ------------------------------------------------------
+def test_web_search_returns_cited_results(http):
+    sent = http(FakeResponse(payload={"results": [
+        {"title": "MiniLM card", "url": "https://hf.co/minilm", "content": "384-dimensional dense vectors"},
+        {"title": "no content", "url": "https://x"}]}))
 
-SCHEMA = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+    out = web_search("MiniLM dimension", api_key="k")
+
+    assert [(p.source.title, p.source.location, p.text) for p in out.passages] == [
+        ("MiniLM card", "https://hf.co/minilm", "384-dimensional dense vectors")]
+    assert sent[0]["json"] == {"query": "MiniLM dimension", "max_results": 4}
+    assert sent[0]["headers"]["Authorization"] == "Bearer k" and sent[0]["timeout"] == 15.0
 
 
-@pytest.mark.parametrize("args,problem", [
-    ({}, "missing required"),
-    ({"query": 5}, "must be of type string"),
-    ({"query": "  "}, "must not be empty"),
-    ({"query": "a", "extra": 1}, "unknown argument"),
-    ("not a dict", "JSON object"),
+@pytest.mark.parametrize("response,retryable", [
+    (requests.Timeout("slow"), True),
+    (requests.ConnectionError("down"), True),
+    (FakeResponse(503), True),
+    (FakeResponse(429), True),
+    (FakeResponse(200, payload=None), True),
+    (FakeResponse(401, text="bad key"), False),
 ])
-def test_check_args_rejects(args, problem):
-    assert problem in check_args(SCHEMA, args)
+def test_web_search_errors_say_whether_a_retry_can_help(http, response, retryable):
+    http(response)
+    with pytest.raises(ToolError) as err:
+        web_search("q", api_key="k")
+    assert err.value.retryable is retryable
 
 
-def test_check_args_accepts():
-    assert check_args(SCHEMA, {"query": "transformer layers"}) is None
+def test_web_search_with_no_results_is_empty(http):
+    http(FakeResponse(payload={"results": []}))
+    assert web_search("q", api_key="k").empty
 
 
-# ---- LLM helpers ------------------------------------------------------------
-
-def test_gemini_schema_uppercases_types():
-    from agent.llm import _gemini_schema
-    out = _gemini_schema({"type": "object", "properties": {"query": {"type": "string", "description": "q"}},
-                          "required": ["query"]})
-    assert out == {"type": "OBJECT", "properties": {"query": {"type": "STRING", "description": "q"}},
-                   "required": ["query"]}
-
-
-def test_unknown_provider_rejected():
-    from agent import Config
-    from agent.llm import make_llm
-    cfg = Config()
-    cfg.provider = "other"
-    with pytest.raises(RuntimeError, match="Unknown LLM_PROVIDER"):
-        make_llm(cfg)
+def test_web_search_without_key_fails_without_calling_out(http):
+    sent = http(FakeResponse(payload={"results": []}))
+    with pytest.raises(ToolError, match="TAVILY_API_KEY") as err:
+        web_search("q", api_key="")
+    assert not err.value.retryable and sent == []
