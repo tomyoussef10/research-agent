@@ -11,15 +11,16 @@ The agent answers multi-step technical questions with three tools:
 | `web_search` | Facts that are not in the papers | Tavily Search API |
 | `run_python` | Arithmetic and unit conversions | `python -I` subprocess, 10 s timeout, sockets disabled |
 
-The runtime is two files. `agent.py` (380 lines) holds the tools, the loop, and the trace writer, and
-`main.py` (48 lines) is the CLI. Gemini 3.5 Flash-Lite picks the tool calls, and calls from one turn
-run in parallel. Each new source gets one number, such as `[3]`, before the model sees it. The agent
-appends a `Sources:` list of the cited sources and saves a JSON trace in `traces/`.
+The runtime is two files with 533 lines. `agent.py` (480 lines) holds the tools, the loop, and the
+trace writer. `main.py` (53 lines) is the CLI. Gemini 3.5 Flash-Lite picks the tool calls, and calls
+from one turn run in parallel. Each new source gets one number, such as `[3]`, before the model sees
+it. The agent appends a `Sources:` list of the cited sources and saves a JSON trace in `traces/`.
 
 A failed `web_search` gets two retries, then `search_papers` runs the same query. A failed
-`search_papers` falls back to `web_search`. A failed tool is skipped for the rest of the run, and the
-agent adds a note when the answer does not name it. On HTTP 429 or 5xx from Gemini, the agent moves to the next model in
-`AGENT_FALLBACK_MODELS`.
+`search_papers` falls back to `web_search`. A search tool that failed is skipped for the rest of the
+run, and the agent adds a note when the answer does not name it. When Gemini returns HTTP 429, 500,
+502, 503, or 504, or the network fails, the agent retries once after 2 s. It then moves to the next
+model in `AGENT_FALLBACK_MODELS`.
 
 ## Measured results
 
@@ -29,7 +30,7 @@ down in [eval/results-failures-20261206-172348.csv](eval/results-failures-202612
 
 | Metric | M2 target | Measured |
 | --- | --- | --- |
-| Correct answers | at least 75% | 30/30: 28 auto-graded, `p6` and `m14` graded by hand |
+| Correct answers | at least 75% | 30/30, with 28 auto-graded and `p6` and `m14` graded by hand |
 | Median latency | at most 20 s | 4.8 s, with 0.02 s in tools and 4.39 s in the LLM |
 | Recovery from a forced tool failure | at least 80% | 10/10, fallback tool used in 8 |
 | Cost per question | at most $0.05 | $0 on the Gemini and Tavily free tiers |
@@ -48,20 +49,21 @@ cp .env.example .env                                 # add GEMINI_API_KEY and TA
 python scripts/ingest_papers.py                      # downloads 10 arXiv PDFs, builds the index
 ```
 
-Both keys are free: aistudio.google.com/apikey for Gemini and app.tavily.com for Tavily. The first
-ingest waits 3 s between downloads, so it takes about a minute. Later runs rebuild
-`data/papers.sqlite` from the saved PDFs in 0.65 s.
+Both keys are free. Get the Gemini key at aistudio.google.com/apikey and the Tavily key at
+app.tavily.com. The first ingest waits 3 s between downloads, so it takes about a minute. Later runs
+rebuild `data/papers.sqlite` from the saved PDFs in 0.64 s.
 
 ## Run it
 
 ```bash
 python main.py "How many times more parameters does GPT-3 have than BERT-large?"
 python main.py                                        # interactive mode
+python main.py -q "..."                               # hide the per-step lines
 AGENT_FAIL_TOOLS=web_search python main.py "..."      # force a tool failure
 ```
 
-The CLI prints each tool call as it finishes. This output is from
-[traces/trace-20261206-171911-085756.json](traces/trace-20261206-171911-085756.json):
+`python main.py --help` lists the flags. The CLI prints each tool call as it finishes. This output is
+from [traces/trace-20261206-171911-085756.json](traces/trace-20261206-171911-085756.json):
 
 ```
   [x] step 1: web_search(query='why LoRA reduces GPU memory during fine-tuning') -> error after 3 attempts (3.00 s)
@@ -70,7 +72,8 @@ The CLI prints each tool call as it finishes. This output is from
       note: 'web_search' was unavailable, so 'search_papers' was used instead.
 ```
 
-Icons: `+` ok, `~` fallback, `o` empty, `x` error, `!` rejected. A summary line follows the answer.
+Icons: `+` ok, `~` fallback, `o` empty, `x` error, `!` rejected. A summary line with time, LLM calls,
+tokens, model, and trace path follows the answer.
 
 ## Test and evaluate
 
@@ -78,6 +81,7 @@ Icons: `+` ok, `~` fallback, `o` empty, `x` error, `!` rejected. A summary line 
 pytest -q -W error                       # 23 offline tests, no API keys
 python eval/run_eval.py                  # 30 labeled questions
 python eval/run_eval.py --failures       # 10 runs with one tool forced down
+python eval/run_eval.py --limit 5        # only the first 5 questions
 ```
 
 `run_eval.py` marks a numeric answer correct within 2%, compares the tools used with the labels in

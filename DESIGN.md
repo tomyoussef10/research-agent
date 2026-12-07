@@ -5,7 +5,7 @@ scripts outside it. The slides are in [presentation/index.html](presentation/ind
 
 | Item | Value |
 | --- | --- |
-| Runtime | 2 files, 428 lines: `agent.py` (380) and `main.py` (48) |
+| Runtime | 2 files, 533 lines, with `agent.py` (480) and `main.py` (53) |
 | Model | `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite` and `gemini-3.5-flash` as fallbacks |
 | Eval | `eval/results-20261206-172256.csv` (30 questions), `eval/results-failures-20261206-172348.csv` (10 runs) |
 
@@ -16,7 +16,8 @@ from memory, does the percentage in its head, and gives no page or URL to check.
 and 350 GB on page 5 of the LoRA paper, finds web pages that explain the saving, and computes 70.83% in
 Python. Each fact carries a citation number that matches a Sources line, and each run saves a trace.
 
-**Users and scope.** Students and ML engineers who need a sourced number for a report or a GPU budget.
+**Users and scope.** Our users are students and ML engineers who need a sourced number for a report or
+a GPU budget.
 The agent covers the 10 papers in `scripts/papers.txt` (Transformer, BERT, GPT-3, ResNet, LoRA, Adam,
 Chinchilla, ReAct, Toolformer, RAG), Tavily web search, and Python arithmetic. It does not fetch whole
 web pages, sandbox untrusted code, or guarantee latency on the Gemini free tier.
@@ -28,15 +29,16 @@ build removed the unused second LLM provider and every one-caller wrapper class,
 
 | | M3 (`9a09706`) | First redesign (`2f5bce0`) | Final build |
 | --- | --- | --- | --- |
-| Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 428 lines |
-| All Python | 1,524 lines | 1,672 lines | 812 lines |
+| Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 533 lines |
+| All Python | 1,524 lines | 1,672 lines | 1,020 lines |
 | Offline tests | 28 | 56 | 23 |
 | Packages | 7, with `chromadb` and `sentence-transformers` | 4 | 4 |
 | Paper index | ChromaDB with `all-MiniLM-L6-v2`, 16 MB | SQLite FTS5, 2.8 MB | SQLite FTS5, 2.8 MB |
 | Final answer | separate synthesizer call | last reply of the loop | last reply of the loop |
 | Tool that already failed | retried on every later call | skipped | skipped |
 
-The runtime shrank 58% from M3 and 50.5% from `2f5bce0`. All Python shrank 47% and 51.4%.
+Against M3, the final build has 85% fewer runtime files, 47% fewer runtime lines, and 33% fewer
+Python lines in all. Against `2f5bce0`, it has 38% fewer runtime lines and 39% fewer Python lines.
 
 **Lead and sign-off.** [Member 1 Name]
 
@@ -45,18 +47,19 @@ The runtime shrank 58% from M3 and 50.5% from `2f5bce0`. All Python shrank 47% a
 ```mermaid
 flowchart LR
 	Q[Question] --> A[Agent.ask]
-	A <--> G[_generate<br/>Gemini, retry, model fallback]
-	A -->|tool calls from one turn| X[_run_tools, _execute_call<br/>parallel, retry, fallback, skip]
-	X --> P[search_papers<br/>SQLite FTS5]
-	X --> W[web_search<br/>Tavily]
-	X --> Y[run_python<br/>python -I]
+	A <--> G[_generate_nonempty, _generate<br/>Gemini, retry, model fallback]
+	A -->|tool calls from one turn| X[_run_tools<br/>check, run in parallel, skip broken]
+	X --> C[_call_with_fallback, _run_one_tool<br/>retry, then fallback tool]
+	C --> P[search_papers<br/>SQLite FTS5]
+	C --> W[web_search<br/>Tavily]
+	C --> Y[run_python<br/>python -I]
 	P <-.->|fallback| W
 	X --> S[RunResult.record<br/>one number per source]
 	S -->|numbered results| A
 	A -->|text reply| F[RunResult.finish<br/>failure note, Sources, JSON trace]
 ```
 
-**Data shapes.** Every box above is in `agent.py`. `search_papers` and `web_search` return a list of
+**Data shapes.** Every function above is in `agent.py`. `search_papers` and `web_search` return a list of
 `(title, location, text)` tuples, where the location is a page such as `LoRA: Low-Rank Adaptation of
 Large Language Models, p. 5` or a URL. `run_python` returns a string. `RunResult.record` gives each new
 location the next number and writes `[n]` in front of its text before the model sees it.
@@ -64,7 +67,9 @@ location the next number and writes `[n]` in front of its text before the model 
 `[1-3]`.
 
 **Loop.** `Agent.ask` sends the question, the system prompt, and the three tool schemas to Gemini.
-`_run_tools` runs every tool call from one reply in parallel and returns the results in one message.
+`Agent._run_tools` checks each tool call from one reply with `Agent._check`, runs the valid calls in
+parallel through `Agent._call_with_fallback`, and returns the results in one message.
+`Agent._run_one_tool` runs one tool with its retries.
 The loop stops when the model replies with text only, or after 6 tool calls (`AGENT_MAX_TOOL_CALLS`).
 At the limit, tool calling turns off and the model must answer. The system prompt asks for parallel
 searches, `run_python` for all arithmetic, and "unverified" instead of facts from memory.
@@ -80,13 +85,13 @@ nothing when 40% of the query's weight is on words no paper contains, such as `a
 
 | Failure | What the agent does | Code |
 | --- | --- | --- |
-| `web_search` cannot connect, or gets HTTP 429, HTTP 5xx, or bad JSON | Retries twice, then runs `search_papers` with the same query | `_attempt`, `_execute_call` |
-| A tool with a fallback failed earlier in the run | Skips it with no new retries | `broken` in `_run_tools` |
+| `web_search` cannot connect, or gets HTTP 429, HTTP 5xx, or bad JSON | Retries twice, then runs `search_papers` with the same query | `Agent._run_one_tool`, `Agent._call_with_fallback` |
+| A tool with a fallback failed earlier in the run | Skips it with no new retries | `broken` in `Agent._run_tools` |
 | The model sends bad arguments, an unknown tool, or a repeated call | Rejects the call with a message that says how to fix it | `Agent._check` |
-| A tool failed and the answer does not name it | Appends "Note: web_search failed during this run, so this answer may be incomplete." | `RunResult.finish` |
-| Gemini returns 429, 5xx, or a network error | Retries once after 2 s, then moves to the next model and stays there | `Agent._generate` |
-| Gemini returns an empty reply | Asks once more | `Agent.ask` |
-| `AGENT_FAIL_TOOLS=web_search` is set | Fails that tool on purpose, for the failure eval and demos 2 and 3 | `_attempt` |
+| A tool failed, never worked later in the run, and the answer does not name it | Appends "Note: web_search failed during this run, so this answer may be incomplete." | `RunResult.finish` |
+| Gemini returns HTTP 429, 500, 502, 503, or 504, or the network fails | Retries once after 2 s, then moves to the next model and stays there | `Agent._generate` |
+| Gemini returns an empty reply | Asks once more | `Agent._generate_nonempty` |
+| `AGENT_FAIL_TOOLS=web_search` or `fail_tools` is set | Replaces that tool with one that always fails, for the failure eval and demos 2 and 3 | `_injected_failure`, called in `Agent.__init__` |
 
 **Lead and sign-off.** [Member 2 Name]
 
@@ -101,7 +106,7 @@ equal the labeled set. `--failures` runs `w1`, `w2`, `m12`, `m14`, and `m18` wit
 
 | Metric | M2 target | Measured | Status |
 | --- | --- | --- | --- |
-| Correct answers | at least 75% | 30/30: 28/28 auto-graded, `p6` and `m14` correct by hand | Met |
+| Correct answers | at least 75% | 30/30, with 28/28 auto-graded and `p6` and `m14` correct by hand | Met |
 | Median latency | at most 20 s | 4.8 s | Met |
 | Failure recovery | at least 80% | 10/10 | Met |
 | Cost per question | at most $0.05 | $0 on the free tier | Met |
@@ -149,7 +154,7 @@ index and running one query now takes 2.0 ms (median of 3), against 3.19 to 5.47
 
 | Milestone | What we did | What we learned |
 | --- | --- | --- |
-| M1 | Stated the problem: grounded answers to multi-step technical questions | [Team: one line of M1 feedback] |
+| M1 | Stated the problem, which is grounded answers to multi-step technical questions | [Team: one line of M1 feedback] |
 | M2 | Set the five targets that `eval/run_eval.py` prints | [Team: one line of M2 feedback] |
 | M3 | Built the prototype (`735e62c` to `9a09706`) with ChromaDB, a validator, and a synthesizer | `gemini-2.5-flash` was closed to new API users, so we moved to `gemini-3.5-flash` |
 | M4 | Peer review and a read of our own traces | [Team: one line of M4 reviewer feedback]. The traces showed the lost web citations |
@@ -159,7 +164,7 @@ index and running one query now takes 2.0 ms (median of 3), against 3.19 to 5.47
 | --- | --- | --- |
 | SQLite FTS5 instead of a vector database | Ships with Python, scored 23/25 against 22/25, and needs no 6.3 GB install | It matches words, not meaning. The model must retry a missed query with the paper's terms |
 | One loop instead of a separate synthesizer | The model that read the evidence writes the answer, one LLM call fewer | One prompt carries every rule, and 3 web-down runs still used model memory |
-| Two flat files instead of a package | A reader follows one question through 380 lines | `agent.py` mixes tools, loop, and trace code |
+| Two flat files instead of a package | A reader follows one question through 480 lines | `agent.py` mixes tools, loop, and trace code |
 | Subprocess instead of a Docker sandbox | `python -I`, an empty temp dir, a 10 s timeout, and no sockets | It is not a security boundary |
 | Free-tier model with fallback | $0 per question | No latency guarantee. `m20` took 49.0 s |
 
@@ -184,7 +189,7 @@ AGENT_FAIL_TOOLS=web_search python main.py "<the LoRA question above>"   # demo 
 AGENT_FAIL_TOOLS=web_search python main.py "How many times larger is BERT-base's hidden size than the embedding dimension of all-MiniLM-L6-v2?"
 python eval/run_eval.py                    # writes eval/results-<timestamp>.csv
 python eval/run_eval.py --failures         # writes eval/results-failures-<timestamp>.csv
-wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 428 runtime lines, 812 in all
+wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 533 runtime lines, 1,020 in all
 ```
 
 **Lead and sign-off.** [Member 4 Name]
