@@ -11,7 +11,7 @@ The agent answers multi-step technical questions with three tools:
 | `web_search` | Facts that are not in the papers | Tavily Search API |
 | `run_python` | Arithmetic and unit conversions | `python -I` subprocess, 10 s timeout, sockets disabled |
 
-The runtime is two files with 536 lines. `agent.py` (480 lines) holds the tools, the loop, and the
+The runtime is two files with 527 lines. `agent.py` (471 lines) holds the tools, the loop, and the
 trace writer. `main.py` (56 lines) is the CLI. Gemini 3.5 Flash-Lite picks the tool calls, and calls
 from one turn run in parallel. Each new source gets one number, such as `[3]`, before the model sees
 it. The agent appends a `Sources:` list of the cited sources and saves a JSON trace in `traces/`.
@@ -42,28 +42,30 @@ hold. With `web_search` down, 3 of 5 answers stated a fact from model memory nex
 
 ## Setup
 
+Install Python 3.11 or newer and Poetry first.
+
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt                     # google-genai, pymupdf, requests, pytest
+poetry install                                       # installs the versions pinned in poetry.lock
 cp .env.example .env                                 # add GEMINI_API_KEY and TAVILY_API_KEY
-python scripts/ingest_papers.py                      # downloads 10 arXiv PDFs, builds the index
+poetry run python scripts/ingest_papers.py           # downloads 10 arXiv PDFs, builds the index
 ```
 
 Both keys are free. Get the Gemini key at aistudio.google.com/apikey and the Tavily key at
-app.tavily.com. The first ingest waits 3 s between downloads, so it takes about a minute. Later runs
-rebuild `data/papers.sqlite` from the saved PDFs in 0.64 s.
+app.tavily.com. `python-dotenv` loads `.env` when the agent starts. The first ingest waits 3 s
+between downloads, so it takes about a minute. Later runs rebuild `data/papers.sqlite` from the
+saved PDFs in 0.66 s.
 
 ## Run it
 
 ```bash
-python main.py "How many times more parameters does GPT-3 have than BERT-large?"
-python main.py                                        # interactive mode
-python main.py -q "..."                               # hide the per-step lines
-AGENT_FAIL_TOOLS=web_search python main.py "..."      # force a tool failure
+poetry run python main.py "How many times more parameters does GPT-3 have than BERT-large?"
+poetry run python main.py                                        # interactive mode
+poetry run python main.py -q "..."                               # hide the per-step lines
+AGENT_FAIL_TOOLS=web_search poetry run python main.py "..."      # force a tool failure
 ```
 
-`python main.py --help` lists the flags. The CLI prints each turn's tool calls after the batch
-finishes. This output is from
+`poetry run python main.py --help` lists the flags. The CLI prints each turn's tool calls after the
+batch finishes. This output is from
 [traces/trace-20261206-171911-085756.json](traces/trace-20261206-171911-085756.json):
 
 ```
@@ -79,10 +81,10 @@ tokens, model, and trace path follows the answer.
 ## Test and evaluate
 
 ```bash
-pytest -q -W error                       # 23 offline tests, no API keys
-python eval/run_eval.py                  # 30 labeled questions
-python eval/run_eval.py --failures       # 10 runs with one tool forced down
-python eval/run_eval.py --limit 5        # only the first 5 questions
+poetry run pytest -q -W error                       # 23 offline tests, no API keys
+poetry run python eval/run_eval.py                  # 30 labeled questions
+poetry run python eval/run_eval.py --failures       # 10 runs with one tool forced down
+poetry run python eval/run_eval.py --limit 5        # only the first 5 questions
 ```
 
 `run_eval.py` marks a numeric answer correct within 2%, compares the tools used with the labels in

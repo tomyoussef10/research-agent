@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import httpx2
 import requests
+from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 
@@ -24,22 +25,12 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "data" / "papers.sqlite"
 SOURCES_HEADING = "\n\nSources:"
 
-
-def _load_dotenv(path: Path) -> None:
-    if not path.exists():
-        return
-    for line in path.read_text().splitlines():
-        key, sep, value = line.partition("=")
-        if sep and not key.strip().startswith("#"):
-            os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+load_dotenv(ROOT / ".env")
 
 
 def _csv_env(name: str, default: str) -> tuple[str, ...]:
     items = (os.getenv(name) or default).split(",")
     return tuple(item.strip() for item in items if item.strip())
-
-
-_load_dotenv(ROOT / ".env")
 
 
 class ToolError(Exception):

@@ -5,7 +5,7 @@ scripts outside it. The slides are in [presentation/index.html](presentation/ind
 
 | Item | Value |
 | --- | --- |
-| Runtime | 2 files, 536 lines, with `agent.py` (480) and `main.py` (56) |
+| Runtime | 2 files, 527 lines, with `agent.py` (471) and `main.py` (56) |
 | Model | `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite` and `gemini-3.5-flash` as fallbacks |
 | Eval | `eval/results-20261206-172256.csv` (30 questions), `eval/results-failures-20261206-172348.csv` (10 runs) |
 
@@ -29,16 +29,16 @@ build removed the unused second LLM provider and every one-caller wrapper class,
 
 | | M3 (`9a09706`) | First redesign (`2f5bce0`) | Final build |
 | --- | --- | --- | --- |
-| Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 536 lines |
-| All Python | 1,524 lines | 1,672 lines | 1,023 lines |
+| Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 527 lines |
+| All Python | 1,524 lines | 1,672 lines | 1,014 lines |
 | Offline tests | 28 | 56 | 23 |
-| Packages | 7, with `chromadb` and `sentence-transformers` | 4 | 4 |
+| Dependencies | 6 runtime plus `pytest` via pip, with `chromadb` and `sentence-transformers` | 3 runtime plus `pytest` via pip | 5 runtime plus `pytest` via Poetry, 310 MB venv |
 | Paper index | ChromaDB with `all-MiniLM-L6-v2`, 16 MB | SQLite FTS5, 2.8 MB | SQLite FTS5, 2.8 MB |
 | Final answer | separate synthesizer call | last reply of the loop | last reply of the loop |
 | Tool that already failed | retried on every later call | skipped | skipped |
 
-Against M3, the final build has 85% fewer runtime files, 47% fewer runtime lines, and 33% fewer
-Python lines in all. Against `2f5bce0`, it has 38% fewer runtime lines and 39% fewer Python lines.
+Against M3, the final build has 85% fewer runtime files, 48% fewer runtime lines, and 33% fewer
+Python lines in all. Against `2f5bce0`, it has 39% fewer runtime lines and 39% fewer Python lines.
 
 **Lead and sign-off.** [Member 1 Name]
 
@@ -164,7 +164,7 @@ index and running one query now takes 2.0 ms (median of 3), against 3.19 to 5.47
 | --- | --- | --- |
 | SQLite FTS5 instead of a vector database | Ships with Python, scored 23/25 against 22/25, and needs no 6.3 GB install | It matches words, not meaning. The model must retry a missed query with the paper's terms |
 | One loop instead of a separate synthesizer | The model that read the evidence writes the answer, one LLM call fewer | One prompt carries every rule, and 3 web-down runs still used model memory |
-| Two flat files instead of a package | A reader follows one question through 480 lines | `agent.py` mixes tools, loop, and trace code |
+| Two flat files instead of a package | A reader follows one question through 471 lines | `agent.py` mixes tools, loop, and trace code |
 | Subprocess instead of a Docker sandbox | `python -I`, an empty temp dir, a 10 s timeout, and no sockets | It is not a security boundary |
 | Free-tier model with fallback | $0 per question | No latency guarantee. `m20` took 49.0 s |
 
@@ -175,21 +175,20 @@ index and running one query now takes 2.0 ms (median of 3), against 3.19 to 5.47
 - The grader accepts any matching number, so a wrong answer that mentions the right one passes.
 - Each question ran once, and free-tier load changes the timings between runs.
 
-**Reproduction.** You need a free `GEMINI_API_KEY` and a free `TAVILY_API_KEY`. We tested with
-Python 3.13.
+**Reproduction.** You need Poetry, a free `GEMINI_API_KEY`, and a free `TAVILY_API_KEY`. We tested
+with Python 3.13 and Poetry 2.5.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env                       # add GEMINI_API_KEY and TAVILY_API_KEY
-python scripts/ingest_papers.py            # downloads 10 PDFs, builds data/papers.sqlite
-pytest -q -W error                         # 23 passed, no API keys needed
-python main.py "Find a public web source explaining why LoRA reduces GPU memory during fine-tuning. Then look up in our papers the VRAM used to train GPT-3 175B with full fine-tuning versus with LoRA, and calculate the percentage reduction in VRAM."
-AGENT_FAIL_TOOLS=web_search python main.py "<the LoRA question above>"   # demo 2
-AGENT_FAIL_TOOLS=web_search python main.py "How many times larger is BERT-base's hidden size than the embedding dimension of all-MiniLM-L6-v2?"
-python eval/run_eval.py                    # writes eval/results-<timestamp>.csv
-python eval/run_eval.py --failures         # writes eval/results-failures-<timestamp>.csv
-wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 536 runtime lines, 1,023 in all
+poetry install
+cp .env.example .env                                   # add GEMINI_API_KEY and TAVILY_API_KEY
+poetry run python scripts/ingest_papers.py             # downloads 10 PDFs, builds data/papers.sqlite
+poetry run pytest -q -W error                          # 23 passed, no API keys needed
+poetry run python main.py "Find a public web source explaining why LoRA reduces GPU memory during fine-tuning. Then look up in our papers the VRAM used to train GPT-3 175B with full fine-tuning versus with LoRA, and calculate the percentage reduction in VRAM."
+AGENT_FAIL_TOOLS=web_search poetry run python main.py "<the LoRA question above>"   # demo 2
+AGENT_FAIL_TOOLS=web_search poetry run python main.py "How many times larger is BERT-base's hidden size than the embedding dimension of all-MiniLM-L6-v2?"
+poetry run python eval/run_eval.py                     # writes eval/results-<timestamp>.csv
+poetry run python eval/run_eval.py --failures          # writes eval/results-failures-<timestamp>.csv
+wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 527 runtime lines, 1,014 in all
 ```
 
 **Lead and sign-off.** [Member 4 Name]

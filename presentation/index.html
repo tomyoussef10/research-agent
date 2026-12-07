@@ -327,7 +327,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 				</svg>
 			</div>
 			<div class="tiles">
-				<div class="tile"><b>2 files</b><span>agent.py and main.py, 536 lines</span></div>
+				<div class="tile"><b>2 files</b><span>agent.py and main.py, 527 lines</span></div>
 				<div class="tile"><b>3 LLM calls</b><span>median per question, 30-question eval</span></div>
 				<div class="tile"><b>2.8 MB</b><span>paper index, 1,190 chunks</span></div>
 			</div>
@@ -339,7 +339,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			<li>The question goes to a loop around Gemini 3.5 Flash-Lite. The model sees three tools and picks the calls.</li>
 			<li>Calls from one model turn run in parallel. A failed web search gets two retries, then paper search runs the same query. A failed paper search falls back directly to web search with no retries.</li>
 			<li>Every new source gets one number before the model sees it. The final answer lists only the sources it cites, and each run saves a JSON trace.</li>
-			<li>The runtime is two files with 536 lines. The paper index is a 2.8 MB SQLite file with 1,190 chunks.</li>
+			<li>The runtime is two files with 527 lines. The paper index is a 2.8 MB SQLite file with 1,190 chunks.</li>
 		</ul>
 	</aside>
 </section>
@@ -352,8 +352,8 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			<table class="compare">
 				<thead><tr><th></th><th>M3</th><th>Final build</th></tr></thead>
 				<tbody>
-					<tr><td>Runtime code</td><td class="before">13 files, 1,015 lines</td><td class="after">2 files, 536 lines</td></tr>
-					<tr><td>Paper index and install</td><td class="before">ChromaDB, 6.3 GB venv</td><td class="after">SQLite FTS5, 4 packages</td></tr>
+					<tr><td>Runtime code</td><td class="before">13 files, 1,015 lines</td><td class="after">2 files, 527 lines</td></tr>
+					<tr><td>Paper index and install</td><td class="before">ChromaDB, 6.3 GB venv</td><td class="after">SQLite FTS5, 310 MB venv</td></tr>
 					<tr><td>Index open and query</td><td class="before">3.19 to 5.47 s</td><td class="after">2.0 ms</td></tr>
 					<tr><td>Top-4 paper recall</td><td class="before">22 / 25</td><td class="after">23 / 25</td></tr>
 					<tr><td>Answer pass</td><td class="before">extra synthesizer call</td><td class="after">last reply of the loop</td></tr>
@@ -392,7 +392,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			<li>After M3 we asked what each part cost. The vector index needed a 6.3 GB install and took 3 to 5 seconds to open.</li>
 			<li>SQLite FTS5 ships with Python. On our 25 paper questions it put the answer in the top 4 chunks for 23, against 22 for ChromaDB. It opens and runs a query in 2.0 ms.</li>
 			<li>We dropped the separate synthesizer call. The model that read the evidence writes the answer.</li>
-			<li>Then we removed every one-caller class and the unused second LLM provider. The runtime went from 13 files to 2, and from 1,015 lines to 536.</li>
+			<li>Then we removed every one-caller class and the unused second LLM provider. The runtime went from 13 files to 2, and from 1,015 lines to 527.</li>
 			<li>On the same model and 5 questions, the first redesign cut LLM calls from 24 to 14 and input tokens by half. Each question ran once, so treat it as one sample.</li>
 		</ul>
 	</aside>
@@ -474,7 +474,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 				</div>
 				<div class="tiles two">
 					<div class="tile"><b>0.02 s tools · 4.39 s LLM</b><span>median time split</span></div>
-					<div class="tile"><b>23 / 23 offline tests</b><span>1.47 s, warnings as errors</span></div>
+					<div class="tile"><b>23 / 23 offline tests</b><span>1.58 s, warnings as errors</span></div>
 				</div>
 				<div class="gaps">
 					<b>Two known limits</b>
@@ -563,11 +563,11 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			</div>
 			<div class="stack">
 				<div class="cmds">
-					<div class="cmd"><span class="label">1 · Install and build the index</span><code>pip install -r requirements.txt
-python scripts/ingest_papers.py</code></div>
-					<div class="cmd"><span class="label">2 · Run the offline tests</span><code>pytest -q -W error</code></div>
-					<div class="cmd"><span class="label">3 · Rerun all 40 eval runs</span><code>python eval/run_eval.py
-python eval/run_eval.py --failures</code></div>
+					<div class="cmd"><span class="label">1 · Install and build the index</span><code>poetry install
+poetry run python scripts/ingest_papers.py</code></div>
+					<div class="cmd"><span class="label">2 · Run the offline tests</span><code>poetry run pytest -q -W error</code></div>
+					<div class="cmd"><span class="label">3 · Rerun all 40 eval runs</span><code>poetry run python eval/run_eval.py
+poetry run python eval/run_eval.py --failures</code></div>
 				</div>
 				<p class="caption">Step 3 needs a free GEMINI_API_KEY and TAVILY_API_KEY in .env. Steps 1 and 2 need no keys. Free-tier timings vary between runs.</p>
 			</div>
