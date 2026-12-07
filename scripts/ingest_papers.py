@@ -1,4 +1,3 @@
-"""Download arXiv PDFs from scripts/papers.txt into data/papers/ and rebuild data/papers.sqlite."""
 import sys
 import time
 from pathlib import Path
@@ -7,34 +6,43 @@ import pymupdf
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from agent import DEFAULT_DB, ROOT, build_index  # noqa: E402
+from agent import DEFAULT_DB, ROOT, build_index
+
+ARXIV_DELAY_SECONDS = 3
 
 
 def main() -> None:
-    start, rows, pdf_dir = time.perf_counter(), [], ROOT / "data" / "papers"
+    start = time.perf_counter()
+    rows = []
+    pdf_dir = ROOT / "data" / "papers"
     pdf_dir.mkdir(parents=True, exist_ok=True)
     for line in (ROOT / "scripts" / "papers.txt").read_text().splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        pid, title = (p.strip() for p in line.split("|", 1))
-        pdf = pdf_dir / f"{pid}.pdf"
+        arxiv_id, title = (part.strip() for part in line.split("|", 1))
+        pdf = pdf_dir / f"{arxiv_id}.pdf"
         if not pdf.exists():
-            print(f"  downloading https://arxiv.org/pdf/{pid}")
+            print(f"  downloading https://arxiv.org/pdf/{arxiv_id}")
             try:
-                resp = requests.get(f"https://arxiv.org/pdf/{pid}", timeout=60)
-                resp.raise_for_status()
+                response = requests.get(f"https://arxiv.org/pdf/{arxiv_id}", timeout=60)
+                response.raise_for_status()
             except requests.RequestException as e:
                 print(f"{title}: skipped ({e})")
                 continue
-            pdf.write_bytes(resp.content)
-            time.sleep(3)
+            pdf.write_bytes(response.content)
+            time.sleep(ARXIV_DELAY_SECONDS)
+        chunks = []
         with pymupdf.open(pdf) as doc:
-            paper = [(title, pno, c) for pno, page in enumerate(doc, 1)
-                     for txt in [" ".join(page.get_text().split())]
-                     for i in range(0, len(txt), 800) if len(c := txt[i:i + 1000]) > 100]
-        print(f"{title}: {len(paper)} chunks")
-        rows += paper
-    print(f"\nIndexed {build_index(DEFAULT_DB, rows)} chunks into {DEFAULT_DB} in {time.perf_counter() - start:.2f} s")
+            for page_number, page in enumerate(doc, 1):
+                text = " ".join(page.get_text().split())
+                for offset in range(0, len(text), 800):
+                    chunk = text[offset:offset + 1000]
+                    if len(chunk) > 100:
+                        chunks.append((title, page_number, chunk))
+        print(f"{title}: {len(chunks)} chunks")
+        rows += chunks
+    count = build_index(DEFAULT_DB, rows)
+    print(f"\nIndexed {count} chunks into {DEFAULT_DB} in {time.perf_counter() - start:.2f} s")
 
 
 if __name__ == "__main__":

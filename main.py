@@ -1,4 +1,4 @@
-"""Usage: python main.py [-q] ["your question"]"""
+import argparse
 import sys
 
 from agent import Agent
@@ -6,37 +6,42 @@ from agent import Agent
 ICONS = {"ok": "+", "fallback": "~", "empty": "o", "error": "x", "rejected": "!"}
 
 
-def print_step(s: dict) -> None:
-    args = ", ".join(f"{k}={v!r}"[:90] for k, v in s["args"].items())
-    tries = f" after {s['attempts']} attempts" if s["attempts"] > 1 else ""
-    print(f"  [{ICONS[s['status']]}] step {s['n']}: {s['tool']}({args}) -> {s['status']}{tries} ({s['seconds']:.2f} s)")
-    if s["note"]:
-        print(f"      note: {s['note']}")
-    if s["status"] in ("error", "rejected"):
-        print(f"      {s['output'].splitlines()[0][:150]}")
+def print_step(step: dict) -> None:
+    args = ", ".join(f"{name}={value!r}"[:90] for name, value in step["args"].items())
+    tries = f" after {step['attempts']} attempts" if step["attempts"] > 1 else ""
+    status = step["status"]
+    print(f"  [{ICONS[status]}] step {step['n']}: {step['tool']}({args}) -> {status}{tries} ({step['seconds']:.2f} s)")
+    if step["note"]:
+        print(f"      note: {step['note']}")
+    if status in ("error", "rejected"):
+        print(f"      {step['output'].splitlines()[0][:150]}")
 
 
 def run_one(agent: Agent, question: str, quiet: bool) -> None:
     print(f"\nQ: {question}\n")
-    r = agent.ask(question, on_step=None if quiet else print_step)
-    limit = "\n(stopped at the tool-call limit)" if r.hit_step_limit else ""
-    print(f"\n{'=' * 70}\n{r.answer}\n{'=' * 70}{limit}")
-    print(f"tools: {r.tool_seconds:.1f}s | llm: {r.llm_seconds:.1f}s | total: {r.seconds:.1f}s | calls: {r.calls} | "
-          f"tokens: {r.input_tokens} in / {r.output_tokens} out | model: {r.model_used}\ntrace: {r.trace_path}")
+    result = agent.ask(question, on_step=None if quiet else print_step)
+    limit = "\n(stopped at the tool-call limit)" if result.hit_step_limit else ""
+    print(f"\n{'=' * 70}\n{result.answer}\n{'=' * 70}{limit}")
+    print(f"tools: {result.tool_seconds:.1f}s | llm: {result.llm_seconds:.1f}s | total: {result.seconds:.1f}s | "
+          f"calls: {result.calls} | tokens: {result.input_tokens} in / {result.output_tokens} out | "
+          f"model: {result.model_used}\ntrace: {result.trace_path}")
 
 
 def main() -> None:
-    raw = sys.argv[1:]
-    quiet = "-q" in raw or "--quiet" in raw
-    question = " ".join(a for a in raw if a not in ("-q", "--quiet")).strip()
+    parser = argparse.ArgumentParser(description="Ask grounded questions across local papers, the web, and Python.")
+    parser.add_argument("-q", "--quiet", action="store_true", help="Hide per-step tool progress.")
+    parser.add_argument("question", nargs="*", help="Question to ask. Omit for interactive mode.")
+    args = parser.parse_args()
+    question = " ".join(args.question).strip()
     agent = Agent()
     if question:
-        return run_one(agent, question, quiet)
+        run_one(agent, question, args.quiet)
+        return
     print("Research assistant. Type a question, or 'quit'.")
-    while (q := input("\n> ").strip()).lower() not in {"quit", "exit"}:
-        if q:
+    while (question := input("\n> ").strip()).lower() not in {"quit", "exit"}:
+        if question:
             try:
-                run_one(agent, q, quiet)
+                run_one(agent, question, args.quiet)
             except Exception as e:
                 print(f"error: {e}", file=sys.stderr)
 
