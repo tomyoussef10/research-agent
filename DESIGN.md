@@ -5,7 +5,7 @@ scripts outside it. The slides are in [presentation/index.html](presentation/ind
 
 | Item | Value |
 | --- | --- |
-| Runtime | 2 files, 533 lines, with `agent.py` (480) and `main.py` (53) |
+| Runtime | 2 files, 536 lines, with `agent.py` (480) and `main.py` (56) |
 | Model | `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite` and `gemini-3.5-flash` as fallbacks |
 | Eval | `eval/results-20261206-172256.csv` (30 questions), `eval/results-failures-20261206-172348.csv` (10 runs) |
 
@@ -29,8 +29,8 @@ build removed the unused second LLM provider and every one-caller wrapper class,
 
 | | M3 (`9a09706`) | First redesign (`2f5bce0`) | Final build |
 | --- | --- | --- | --- |
-| Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 533 lines |
-| All Python | 1,524 lines | 1,672 lines | 1,020 lines |
+| Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 536 lines |
+| All Python | 1,524 lines | 1,672 lines | 1,023 lines |
 | Offline tests | 28 | 56 | 23 |
 | Packages | 7, with `chromadb` and `sentence-transformers` | 4 | 4 |
 | Paper index | ChromaDB with `all-MiniLM-L6-v2`, 16 MB | SQLite FTS5, 2.8 MB | SQLite FTS5, 2.8 MB |
@@ -88,7 +88,7 @@ nothing when 40% of the query's weight is on words no paper contains, such as `a
 | `web_search` cannot connect, or gets HTTP 429, HTTP 5xx, or bad JSON | Retries twice, then runs `search_papers` with the same query | `Agent._run_one_tool`, `Agent._call_with_fallback` |
 | A tool with a fallback failed earlier in the run | Skips it with no new retries | `broken` in `Agent._run_tools` |
 | The model sends bad arguments, an unknown tool, or a repeated call | Rejects the call with a message that says how to fix it | `Agent._check` |
-| A tool failed, never worked later in the run, and the answer does not name it | Appends "Note: web_search failed during this run, so this answer may be incomplete." | `RunResult.finish` |
+| A tool failed, never succeeded in the run, and the answer does not name it | Appends "Note: web_search failed during this run, so this answer may be incomplete." | `RunResult.finish` |
 | Gemini returns HTTP 429, 500, 502, 503, or 504, or the network fails | Retries once after 2 s, then moves to the next model and stays there | `Agent._generate` |
 | Gemini returns an empty reply | Asks once more | `Agent._generate_nonempty` |
 | `AGENT_FAIL_TOOLS=web_search` or `fail_tools` is set | Replaces that tool with one that always fails, for the failure eval and demos 2 and 3 | `_injected_failure`, called in `Agent.__init__` |
@@ -125,7 +125,7 @@ paper and skipped `run_python`. In `m14` it skipped `web_search` because the ReA
 on page 3. That answer is correct with one fewer tool.
 
 **Failure injection.** All 10 runs answered, and 8 used the fallback tool. The median run took 5.2 s,
-with 2.28 s in tools (mostly retry backoff) and 2.87 s in the LLM, 2.5 LLM calls, and 2,119 input
+with 2.28 s in tools from retry backoff and 2.87 s in the LLM, 2.5 LLM calls, and 2,119 input
 tokens. Recovery counts a run that answers, not a run that answers well. With `web_search` down,
 `m18` said the HotpotQA size is unverified, and `m14` answered from the ReAct paper. `w1`, `w2`, and
 `m12` stated a fact from model memory: 384, 1991, and 384. Each of those answers carried the failure
@@ -189,7 +189,7 @@ AGENT_FAIL_TOOLS=web_search python main.py "<the LoRA question above>"   # demo 
 AGENT_FAIL_TOOLS=web_search python main.py "How many times larger is BERT-base's hidden size than the embedding dimension of all-MiniLM-L6-v2?"
 python eval/run_eval.py                    # writes eval/results-<timestamp>.csv
 python eval/run_eval.py --failures         # writes eval/results-failures-<timestamp>.csv
-wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 533 runtime lines, 1,020 in all
+wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 536 runtime lines, 1,023 in all
 ```
 
 **Lead and sign-off.** [Member 4 Name]

@@ -11,16 +11,16 @@ The agent answers multi-step technical questions with three tools:
 | `web_search` | Facts that are not in the papers | Tavily Search API |
 | `run_python` | Arithmetic and unit conversions | `python -I` subprocess, 10 s timeout, sockets disabled |
 
-The runtime is two files with 533 lines. `agent.py` (480 lines) holds the tools, the loop, and the
-trace writer. `main.py` (53 lines) is the CLI. Gemini 3.5 Flash-Lite picks the tool calls, and calls
+The runtime is two files with 536 lines. `agent.py` (480 lines) holds the tools, the loop, and the
+trace writer. `main.py` (56 lines) is the CLI. Gemini 3.5 Flash-Lite picks the tool calls, and calls
 from one turn run in parallel. Each new source gets one number, such as `[3]`, before the model sees
 it. The agent appends a `Sources:` list of the cited sources and saves a JSON trace in `traces/`.
 
 A failed `web_search` gets two retries, then `search_papers` runs the same query. A failed
 `search_papers` falls back to `web_search`. A search tool that failed is skipped for the rest of the
-run, and the agent adds a note when the answer does not name it. When Gemini returns HTTP 429, 500,
-502, 503, or 504, or the network fails, the agent retries once after 2 s. It then moves to the next
-model in `AGENT_FALLBACK_MODELS`.
+run. When a tool failed, never succeeded in the run, and is not named in the answer, the agent adds a
+note. When Gemini returns HTTP 429, 500, 502, 503, or 504, or the network fails, the agent retries
+once after 2 s. It then moves to the next model in `AGENT_FALLBACK_MODELS`.
 
 ## Measured results
 
@@ -62,8 +62,9 @@ python main.py -q "..."                               # hide the per-step lines
 AGENT_FAIL_TOOLS=web_search python main.py "..."      # force a tool failure
 ```
 
-`python main.py --help` lists the flags. The CLI prints each tool call as it finishes. This output is
-from [traces/trace-20261206-171911-085756.json](traces/trace-20261206-171911-085756.json):
+`python main.py --help` lists the flags. The CLI prints each turn's tool calls after the batch
+finishes. This output is from
+[traces/trace-20261206-171911-085756.json](traces/trace-20261206-171911-085756.json):
 
 ```
   [x] step 1: web_search(query='why LoRA reduces GPU memory during fine-tuning') -> error after 3 attempts (3.00 s)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Research Assistant Agent</title>
+<title>Research assistant agent</title>
 <style>
 :root {
 	--canvas: #eef1f5;
@@ -15,7 +15,6 @@
 	--faint: #8a96a8;
 	--accent: #1d4ed8;
 	--accent-soft: #eef3fe;
-	--base: #64748b;
 	--pass: #047857;
 	--pass-soft: #e9f8f1;
 	--warn: #b45309;
@@ -328,7 +327,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 				</svg>
 			</div>
 			<div class="tiles">
-				<div class="tile"><b>2 files</b><span>agent.py and main.py, 533 lines</span></div>
+				<div class="tile"><b>2 files</b><span>agent.py and main.py, 536 lines</span></div>
 				<div class="tile"><b>3 LLM calls</b><span>median per question, 30-question eval</span></div>
 				<div class="tile"><b>2.8 MB</b><span>paper index, 1,190 chunks</span></div>
 			</div>
@@ -338,9 +337,9 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 	<aside class="notes" data-cue="0:40 to 1:40 · [Member 1]">
 		<ul>
 			<li>The question goes to a loop around Gemini 3.5 Flash-Lite. The model sees three tools and picks the calls.</li>
-			<li>Calls from one model turn run in parallel. A failed web search gets two retries, then paper search runs the same query. The same holds in reverse.</li>
+			<li>Calls from one model turn run in parallel. A failed web search gets two retries, then paper search runs the same query. A failed paper search falls back directly to web search with no retries.</li>
 			<li>Every new source gets one number before the model sees it. The final answer lists only the sources it cites, and each run saves a JSON trace.</li>
-			<li>The runtime is two files with 533 lines. The paper index is a 2.8 MB SQLite file with 1,190 chunks.</li>
+			<li>The runtime is two files with 536 lines. The paper index is a 2.8 MB SQLite file with 1,190 chunks.</li>
 		</ul>
 	</aside>
 </section>
@@ -353,7 +352,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			<table class="compare">
 				<thead><tr><th></th><th>M3</th><th>Final build</th></tr></thead>
 				<tbody>
-					<tr><td>Runtime code</td><td class="before">13 files, 1,015 lines</td><td class="after">2 files, 533 lines</td></tr>
+					<tr><td>Runtime code</td><td class="before">13 files, 1,015 lines</td><td class="after">2 files, 536 lines</td></tr>
 					<tr><td>Paper index and install</td><td class="before">ChromaDB, 6.3 GB venv</td><td class="after">SQLite FTS5, 4 packages</td></tr>
 					<tr><td>Index open and query</td><td class="before">3.19 to 5.47 s</td><td class="after">2.0 ms</td></tr>
 					<tr><td>Top-4 paper recall</td><td class="before">22 / 25</td><td class="after">23 / 25</td></tr>
@@ -362,7 +361,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			</table>
 			<div class="stack">
 				<div class="chart">
-					<svg viewBox="0 0 400 300" role="img" aria-label="Controlled benchmark, 5 questions. Cold start 6.03 s for M3, 2.69 s for the first redesign. LLM calls 24 and 14. Input tokens 52,264 and 26,397. Total time 37.66 s and 27.22 s.">
+					<svg viewBox="0 0 400 306" role="img" aria-label="Controlled benchmark, 5 questions. Cold start 6.03 s for M3, 2.69 s for the first redesign. LLM calls 24 and 14. Input tokens 52,264 and 26,397. Total time 37.66 s and 27.22 s.">
 						<rect x="0" y="3" width="12" height="12" rx="2" fill="#64748b"/><text x="19" y="14" font-size="14" class="lbl">M3</text>
 						<rect x="62" y="3" width="12" height="12" rx="2" fill="#1d4ed8"/><text x="81" y="14" font-size="14" class="lbl">First redesign</text>
 
@@ -393,7 +392,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 			<li>After M3 we asked what each part cost. The vector index needed a 6.3 GB install and took 3 to 5 seconds to open.</li>
 			<li>SQLite FTS5 ships with Python. On our 25 paper questions it put the answer in the top 4 chunks for 23, against 22 for ChromaDB. It opens and runs a query in 2.0 ms.</li>
 			<li>We dropped the separate synthesizer call. The model that read the evidence writes the answer.</li>
-			<li>Then we removed every one-caller class and the unused second LLM provider. The runtime went from 13 files to 2, and from 1,015 lines to 533.</li>
+			<li>Then we removed every one-caller class and the unused second LLM provider. The runtime went from 13 files to 2, and from 1,015 lines to 536.</li>
 			<li>On the same model and 5 questions, the first redesign cut LLM calls from 24 to 14 and input tokens by half. Each question ran once, so treat it as one sample.</li>
 		</ul>
 	</aside>
@@ -405,7 +404,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 		<header><div class="kicker">Demo · three saved runs</div><h2>It cites what it found and flags what it could not</h2></header>
 		<div class="runs">
 			<div class="run">
-				<div class="run-head"><h3>1 · Happy path</h3><span class="time">3.8 s</span></div>
+				<div class="run-head"><h3>1 · Three tools</h3><span class="time">3.8 s</span></div>
 				<div class="file">trace-20261206-171905-528858.json</div>
 				<div class="steps"><span class="step ok">web_search</span><span class="step ok">search_papers</span><span class="step ok">run_python</span></div>
 				<div class="result"><b>70.83%</b><span>less VRAM, 1.2 TB down to 350 GB</span><span class="cite">[2] [3] [4] [5]</span></div>
@@ -478,7 +477,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 					<div class="tile"><b>23 / 23 offline tests</b><span>1.47 s, warnings as errors</span></div>
 				</div>
 				<div class="gaps">
-					<b>Where we fall short</b>
+					<b>Two known limits</b>
 					<ul>
 						<li>Tool choice is 80%. In m7, m13, and m17 the model also searched the web.</li>
 						<li>With web_search down, 3 of 5 runs stated a fact from memory.</li>
@@ -531,7 +530,7 @@ body.overview .bottom-nav, body.overview .notes-panel { display: none; }
 		<ul>
 			<li>FTS5 beat ChromaDB on our own paper questions, 23 to 22, and removed the 6.3 GB install. It matches words, so a paraphrase can miss.</li>
 			<li>One loop means one fewer LLM call per question. One prompt must hold every rule, and in 3 web-down runs the model still stated a fact from memory.</li>
-			<li>run_python is a soft sandbox. It is fine for math the model writes. A public deployment needs a container.</li>
+			<li>run_python is not a security boundary. It is fine for math the model writes. A public deployment needs a container.</li>
 			<li>The free tier costs nothing but rate-limits us. 17 of 30 answers came from gemini-3.1-flash-lite, and the slowest took 49.0 s.</li>
 		</ul>
 	</aside>

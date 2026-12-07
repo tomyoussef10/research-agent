@@ -31,17 +31,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Ask grounded questions across local papers, the web, and Python.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Hide per-step tool progress.")
     parser.add_argument("question", nargs="*", help="Question to ask. Omit for interactive mode.")
-    args = parser.parse_args()
-    question = " ".join(args.question).strip()
+    argv = sys.argv[1:]
+    if "-h" in argv or "--help" in argv:
+        parser.parse_args(["--help"])
+    quiet = any(arg in ("-q", "--quiet") for arg in argv)
+    question = " ".join(arg for arg in argv if arg not in ("-q", "--quiet")).strip()
     agent = Agent()
     if question:
-        run_one(agent, question, args.quiet)
+        run_one(agent, question, quiet)
         return
     print("Research assistant. Type a question, or 'quit'.")
     while (question := input("\n> ").strip()).lower() not in {"quit", "exit"}:
         if question:
             try:
-                run_one(agent, question, args.quiet)
+                run_one(agent, question, quiet)
             except Exception as e:
                 print(f"error: {e}", file=sys.stderr)
 

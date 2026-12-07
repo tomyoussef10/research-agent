@@ -233,16 +233,16 @@ class RunResult:
             self.steps.append({"n": len(self.steps) + 1, **attempt, "output": output, "sources": ids})
         first = attempts[0]
         last = attempts[-1]
-        output = self.steps[-1]["output"]
+        last_output = self.steps[-1]["output"]
         if last["status"] in ("ok", "fallback", "empty"):
             note = f"NOTE: {last['note']}\n\n" if last["note"] else ""
-            return note + output, last["status"] == "empty"
+            return note + last_output, last["status"] == "empty"
         if last is not first:
-            return (f"'{first['tool']}' and its fallback '{last['tool']}' both failed ({output}). "
+            return (f"'{first['tool']}' and its fallback '{last['tool']}' both failed ({last_output}). "
                     "Answer with what you have and say what is missing."), True
         if last["status"] == "rejected":
-            return output, True
-        return f"Tool error: {output}", True
+            return last_output, True
+        return f"Tool error: {last_output}", True
 
     def tools_used(self) -> list[str]:
         return [step["tool"] for step in self.steps if step["status"] in ("ok", "fallback")]
