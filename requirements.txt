@@ -1,7 +1,0 @@
-google-genai>=1.0
-anthropic>=0.40   # only needed if LLM_PROVIDER=anthropic
-requests>=2.31
-chromadb>=0.5
-sentence-transformers>=2.7
-pymupdf>=1.24
-pytest>=8
