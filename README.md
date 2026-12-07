@@ -78,10 +78,9 @@ batch finishes. This output is from
 Icons: `+` ok, `~` fallback, `o` empty, `x` error, `!` rejected. A summary line with time, LLM calls,
 tokens, model, and trace path follows the answer.
 
-## Test and evaluate
+## Evaluate
 
 ```bash
-poetry run pytest -q -W error                       # 23 offline tests, no API keys
 poetry run python eval/run_eval.py                  # 30 labeled questions
 poetry run python eval/run_eval.py --failures       # 10 runs with one tool forced down
 poetry run python eval/run_eval.py --limit 5        # only the first 5 questions

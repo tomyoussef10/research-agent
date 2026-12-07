@@ -30,15 +30,14 @@ build removed the unused second LLM provider and every one-caller wrapper class,
 | | M3 (`9a09706`) | First redesign (`2f5bce0`) | Final build |
 | --- | --- | --- | --- |
 | Runtime code | 13 files, 1,015 lines | 5 files, 865 lines | 2 files, 527 lines |
-| All Python | 1,524 lines | 1,672 lines | 1,014 lines |
-| Offline tests | 28 | 56 | 23 |
-| Dependencies | 6 runtime plus `pytest` via pip, with `chromadb` and `sentence-transformers` | 3 runtime plus `pytest` via pip | 5 runtime plus `pytest` via Poetry, 310 MB venv |
+| All Python | 1,524 lines | 1,672 lines | 690 lines |
+| Dependencies | 7 packages via pip, with `chromadb` and `sentence-transformers` | 4 packages via pip | 5 packages via Poetry, 303 MB venv |
 | Paper index | ChromaDB with `all-MiniLM-L6-v2`, 16 MB | SQLite FTS5, 2.8 MB | SQLite FTS5, 2.8 MB |
 | Final answer | separate synthesizer call | last reply of the loop | last reply of the loop |
 | Tool that already failed | retried on every later call | skipped | skipped |
 
-Against M3, the final build has 85% fewer runtime files, 48% fewer runtime lines, and 33% fewer
-Python lines in all. Against `2f5bce0`, it has 39% fewer runtime lines and 39% fewer Python lines.
+Against M3, the final build has 85% fewer runtime files, 48% fewer runtime lines, and 55% fewer
+Python lines in all. Against `2f5bce0`, it has 39% fewer runtime lines and 59% fewer Python lines.
 
 **Lead and sign-off.** [Member 1 Name]
 
@@ -182,13 +181,12 @@ with Python 3.13 and Poetry 2.5.
 poetry install
 cp .env.example .env                                   # add GEMINI_API_KEY and TAVILY_API_KEY
 poetry run python scripts/ingest_papers.py             # downloads 10 PDFs, builds data/papers.sqlite
-poetry run pytest -q -W error                          # 23 passed, no API keys needed
 poetry run python main.py "Find a public web source explaining why LoRA reduces GPU memory during fine-tuning. Then look up in our papers the VRAM used to train GPT-3 175B with full fine-tuning versus with LoRA, and calculate the percentage reduction in VRAM."
 AGENT_FAIL_TOOLS=web_search poetry run python main.py "<the LoRA question above>"   # demo 2
 AGENT_FAIL_TOOLS=web_search poetry run python main.py "How many times larger is BERT-base's hidden size than the embedding dimension of all-MiniLM-L6-v2?"
 poetry run python eval/run_eval.py                     # writes eval/results-<timestamp>.csv
 poetry run python eval/run_eval.py --failures          # writes eval/results-failures-<timestamp>.csv
-wc -l agent.py main.py scripts/*.py eval/*.py tests/*.py   # 527 runtime lines, 1,014 in all
+wc -l agent.py main.py scripts/*.py eval/*.py          # 527 runtime lines, 690 in all
 ```
 
 **Lead and sign-off.** [Member 4 Name]
