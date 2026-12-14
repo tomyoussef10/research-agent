@@ -1,0 +1,100 @@
+{
+  "question": "Find a public web source explaining why LoRA reduces GPU memory during fine-tuning. Then look up in our papers the VRAM used to train GPT-3 175B with full fine-tuning versus with LoRA, and calculate the percentage reduction in VRAM.",
+  "answer": "According to public web sources (such as [Ace Cloud](https://acecloud.ai/blog/lora-fine-tuning-gpu-requirements-cost/) and [GPUSmith](https://gpusmith.com/articles/en/lora-qlora-fine-tuning-gpu-memory-and-selection)), LoRA reduces GPU memory during fine-tuning because it freezes the pretrained model weights and only trains small, low-rank adapter matrices [2, 4]. Since the base model weights are frozen, gradients and optimizer states do not need to be stored or computed for those parameters, drastically cutting down the memory required for optimizer states and gradients [3, 4].\n\nAccording to the LoRA paper, the VRAM consumption during training for GPT-3 175B drops from **1.2 TB (1,200 GB)** with full fine-tuning down to **350 GB** with LoRA [5]. \n\nUsing Python to calculate the percentage reduction:\n- Inputs: Full fine-tuning VRAM = 1,200 GB, LoRA VRAM = 350 GB.\n- Result: $\\frac{1200 - 350}{1200} \\times 100 \\approx 70.83\\%$ reduction.\n\nSources:\n[2] LoRA Fine-Tuning GPU Requirements & Rental Cost (2026) - https://acecloud.ai/blog/lora-fine-tuning-gpu-requirements-cost\n[3] https://docs.anyscale.com/llm/fine-tuning/speed-and-memory-optimizations.md\n[4] LoRA and QLoRA GPU Memory: How Much VRAM Do You Need? | GPUSmith - https://gpusmith.com/articles/en/lora-qlora-fine-tuning-gpu-memory-and-selection\n[5] LoRA: Low-Rank Adaptation of Large Language Models, p. 5",
+  "steps": [
+    {
+      "n": 1,
+      "tool": "web_search",
+      "args": {
+        "query": "why LoRA reduces GPU memory during fine-tuning"
+      },
+      "status": "ok",
+      "output": "[1] LoRA Fine-Tuning Advances - https://www.emergentmind.com/topics/lora-fine-tuning\nThis counterintuitive result stems from GPU architectural realities: LoRA\u2019s two-step adapter splits a large matrix multiplication (GEMM) into multiple small ones, reducing hardware occupancy, introducing memory stalls as W0\u200b2 intermediate tensors are copied, and increasing the number of kernel launches. Profiling revealed numerous idle streaming multiprocessors (SMs) waiting on these small operations, undercutting the expected efficiency (Ko, 6 Jul 2025).\n\n[2] LoRA Fine-Tuning GPU Requirements & Rental Cost (2026) - https://acecloud.ai/blog/lora-fine-tuning-gpu-requirements-cost\n## Why Do LoRA and QLoRA Need Less GPU Memory Than Full Fine-Tuning?\n\nLoRA freezes the pretrained model weights and introduces trainable low-rank matrices rather than updating every original model parameter. The original LoRA research reported substantially fewer trainable parameters and lower GPU memory use compared with full fine-tuning in its tested GPT-3 setup.\n\n[3] https://docs.anyscale.com/llm/fine-tuning/speed-and-memory-optimizations.md\nwhich moves the partitioned states out of GPU VRAM and into CPU RAM. While this allows you to train massive models on limited hardware, it increases I/O and significantly slows down training. :::note With LoRA, only a small subset of model parameters is trainable, so the total optimizer state size is much smaller than in full fine-tuning. Offloading them to the CPU usually adds interconnect latency without freeing up a meaningful amount of GPU memory, so it's generally best avoided. ::: ###\n\n[4] LoRA and QLoRA GPU Memory: How Much VRAM Do You Need? | GPUSmith - https://gpusmith.com/articles/en/lora-qlora-fine-tuning-gpu-memory-and-selection\n1. 01LoRA freezes pretrained weights, so gradients and optimizer state are needed only for adapters. Activations still flow through the frozen model.\n2. 02QLoRA cuts frozen-base storage using NF4 and double quantization, while input embeddings and the output head remain in bf16.\n3. 03Sequence length and micro-batch size drive activation memory. Checkpointing reduces stored activations by recomputing work during backward. [...] ZeRO removes memory redundancy across data-parallel ranks in stages: partitioning optimizer state reduces model-state memory from 4\u03a8 + 12\u03a8 to 4\u03a8 + 12\u03a8/N\\_d; adding gradient partitioning gives 2\u03a8 + 14\u03a8/N\\_d; partitioning parameters as well gives 16\u03a8/N\\_d [\\[1\\]]( Under LoRA, the optimizer and gradient terms are already tiny, so stages 1 and 2 save little. The dominant term is the frozen base, which only parameter sharding (ZeRO stage 3 or FSDP `FULL_SHARD`) divides across GPUs. [...] QLoRA \"backpropagates gradients through a frozen, 4-bit quantized pretrained language model into Low Rank Adapters\", and its abstract claims it reduces memory \"enough to finetune a 65B parameter model on a single 48GB GPU\" while preserving 16-bit fine-tuning task performance [\\[3\\",
+      "note": "",
+      "attempts": 1,
+      "seconds": 1.62,
+      "sources": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "n": 2,
+      "tool": "search_papers",
+      "args": {
+        "query": "GPT-3 175B VRAM LoRA"
+      },
+      "status": "ok",
+      "output": "[5] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nting different types of attention weight matrices in a Transformer in Section 7.1. We leave the empirical investigation of adapting the MLP layers, LayerNorm layers, and biases to a future work. Practical Bene\ufb01ts and Limitations. The most signi\ufb01cant bene\ufb01t comes from the reduction in memory and storage usage. For a large Transformer trained with Adam, we reduce that VRAM usage by up to 2/3 if r \u226admodel as we do not need to store the optimizer states for the frozen parameters. On GPT-3 175B, we reduce the VRAM consumption during training from 1.2TB to 350GB. With r = 4 and only the query and value projection matrices being adapted, the checkpoint size is reduced by roughly 10,000\u00d7 (from 350GB to 35MB)4. This allows us to train with signi\ufb01- cantly fewer GPUs and avoid I/O bottlenecks. Another bene\ufb01t is that we can switch between tasks while deployed at a much lower cost by only swapping the LoRA weights as opposed to all the parameters. This allows for the creation of many customized mod\n\n[5] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\nr bene\ufb01t is that we can switch between tasks while deployed at a much lower cost by only swapping the LoRA weights as opposed to all the parameters. This allows for the creation of many customized models that can be swapped in and out on the \ufb02y on machines that store the pre-trained weights in VRAM. We also observe a 25% speedup during training on GPT-3 175B compared to full \ufb01ne-tuning5 as we do not need to calculate the gradient for the vast majority of the parameters. LoRA also has its limitations. For example, it is not straightforward to batch inputs to different tasks with different A and B in a single forward pass, if one chooses to absorb A and B into W to eliminate additional inference latency. Though it is possible to not merge the weights and dynamically choose the LoRA modules to use for samples in a batch for scenarios where latency is not critical. 5 EMPIRICAL EXPERIMENTS We evaluate the downstream task performance of LoRA on RoBERTa (Liu et al., 2019), De- BERTa (He et al\n\n[6] LoRA: Low-Rank Adaptation of Large Language Models, p. 1\nLORA: LOW-RANK ADAPTATION OF LARGE LAN- GUAGE MODELS Edward Hu\u2217 Yelong Shen\u2217 Phillip Wallis Zeyuan Allen-Zhu Yuanzhi Li Shean Wang Lu Wang Weizhu Chen Microsoft Corporation {edwardhu, yeshe, phwallis, zeyuana, yuanzhil, swang, luw, wzchen}@microsoft.com yuanzhil@andrew.cmu.edu (Version 2) ABSTRACT An important paradigm of natural language processing consists of large-scale pre- training on general domain data and adaptation to particular tasks or domains. As we pre-train larger models, full \ufb01ne-tuning, which retrains all model parameters, becomes less feasible. Using GPT-3 175B as an example \u2013 deploying indepen- dent instances of \ufb01ne-tuned models, each with 175B parameters, is prohibitively expensive. We propose Low-Rank Adaptation, or LoRA, which freezes the pre- trained model weights and injects trainable rank decomposition matrices into each layer of the Transformer architecture, greatly reducing the number of trainable pa- rameters for downstream tasks. Compared to GPT-3 175B \ufb01ne-t\n\n[5] LoRA: Low-Rank Adaptation of Large Language Models, p. 5\n\u224835TB. 5For GPT-3 175B, the training throughput for full \ufb01ne-tuning is 32.5 tokens/s per V100 GPU; with the same number of weight shards for model parallelism, the throughput is 43.1 tokens/s per V100 GPU for LoRA. 5",
+      "note": "",
+      "attempts": 1,
+      "seconds": 0.0,
+      "sources": [
+        5,
+        6
+      ]
+    },
+    {
+      "n": 3,
+      "tool": "run_python",
+      "args": {
+        "code": "vram_full = 1200.0 # GB\nvram_lora = 350.0 # GB\npct_reduction = (vram_full - vram_lora) / vram_full * 100\nprint(f\"VRAM Full: {vram_full} GB\")\nprint(f\"VRAM LoRA: {vram_lora} GB\")\nprint(f\"Percentage Reduction: {pct_reduction:.2f}%\")\n"
+      },
+      "status": "ok",
+      "output": "VRAM Full: 1200.0 GB\nVRAM LoRA: 350.0 GB\nPercentage Reduction: 70.83%",
+      "note": "",
+      "attempts": 1,
+      "seconds": 0.01,
+      "sources": []
+    }
+  ],
+  "sources": [
+    {
+      "id": 1,
+      "title": "LoRA Fine-Tuning Advances",
+      "location": "https://www.emergentmind.com/topics/lora-fine-tuning"
+    },
+    {
+      "id": 2,
+      "title": "LoRA Fine-Tuning GPU Requirements & Rental Cost (2026)",
+      "location": "https://acecloud.ai/blog/lora-fine-tuning-gpu-requirements-cost"
+    },
+    {
+      "id": 3,
+      "title": "https://docs.anyscale.com/llm/fine-tuning/speed-and-memory-optimizations.md",
+      "location": "https://docs.anyscale.com/llm/fine-tuning/speed-and-memory-optimizations.md"
+    },
+    {
+      "id": 4,
+      "title": "LoRA and QLoRA GPU Memory: How Much VRAM Do You Need? | GPUSmith",
+      "location": "https://gpusmith.com/articles/en/lora-qlora-fine-tuning-gpu-memory-and-selection"
+    },
+    {
+      "id": 5,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 5"
+    },
+    {
+      "id": 6,
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+      "location": "LoRA: Low-Rank Adaptation of Large Language Models, p. 1"
+    }
+  ],
+  "tools_used": [
+    "web_search",
+    "search_papers",
+    "run_python"
+  ],
+  "seconds": 3.84,
+  "tool_seconds": 1.63,
+  "usage": {
+    "input_tokens": 4749,
+    "output_tokens": 457,
+    "calls": 3,
+    "llm_seconds": 2.2008760820608586,
+    "retry_wait_seconds": 0.0,
+    "model_used": "gemini-3.5-flash-lite"
+  }
+}

@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research assistant agent</title>
+<style>
+:root {
+	--bg: #f3f4f6;
+	--ink: #1f2937;
+	--muted: #6b7280;
+	--line: #e5e7eb;
+	--accent: #2563eb;
+	--sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); }
+
+.deck { max-width: 1120px; margin: 24px auto 0; padding: 0 16px; }
+.slide {
+	display: none;
+	position: relative;
+	aspect-ratio: 16 / 9;
+	background: #ffffff;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+	container-type: inline-size;
+	overflow: hidden;
+}
+.slide.active { display: block; }
+.content {
+	position: absolute;
+	inset: 0;
+	padding: 4.6cqw 7cqw;
+	font-size: 1.9cqw;
+	line-height: 1.45;
+	display: flex;
+	flex-direction: column;
+	gap: 1.4em;
+}
+.num { position: absolute; right: 3cqw; bottom: 2.4cqw; font-size: 1.3cqw; color: var(--muted); }
+
+h1, h2, h3 { margin: 0; font-weight: 600; line-height: 1.2; }
+h1 { font-size: 2.05em; }
+h2 { font-size: 1.6em; padding-bottom: 0.45em; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1em; margin-bottom: 0.6em; }
+p { margin: 0; }
+ul, ol { margin: 0; padding-left: 1.2em; }
+li + li { margin-top: 0.55em; }
+li::marker { color: var(--accent); }
+.muted { color: var(--muted); }
+.small { font-size: 0.8em; }
+.big { font-size: 1.15em; }
+.big li + li { margin-top: 0.8em; }
+code { font-family: var(--mono); font-size: 0.9em; }
+
+.title { justify-content: center; gap: 0; }
+.title h1 { margin-bottom: 0.4em; }
+.title .sub { font-size: 1.15em; color: var(--muted); }
+.title .rule { width: 4em; height: 0.18em; background: var(--accent); margin: 1.6em 0; }
+.title .who { position: absolute; left: 7cqw; bottom: 5.5cqw; font-size: 0.9em; color: var(--muted); }
+.title .who b { color: var(--ink); font-weight: 600; }
+
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-weight: 600; padding: 0 1em 0.5em 0; border-bottom: 2px solid var(--line); }
+td { padding: 0.45em 1em 0.45em 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td:first-child { color: var(--muted); }
+td.new { font-weight: 600; }
+
+.diagram svg { display: block; width: 78%; margin: 0 auto; height: auto; }
+.diagram text { font-family: var(--sans); fill: var(--ink); }
+
+.demo li { padding-left: 0.3em; }
+.demo li + li { margin-top: 0.9em; }
+
+.cols { display: grid; grid-template-columns: 1.15fr 1fr; gap: 3em; }
+.cols li + li { margin-top: 0.6em; }
+.cols td { padding: 0.35em 1em 0.35em 0; }
+pre { margin: 1.2em 0 0; background: var(--bg); border-radius: 6px; padding: 0.8em 1em; font-family: var(--mono); font-size: 0.62em; line-height: 1.6; white-space: pre; }
+
+.notes { display: none; }
+.notes-panel { max-width: 1120px; margin: 16px auto 0; padding: 0 16px; }
+.notes-panel > div { background: #ffffff; border: 1px solid var(--line); border-radius: 6px; padding: 14px 20px; font-size: 15px; line-height: 1.55; }
+.notes-panel .cue { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.notes-panel ul { padding-left: 20px; }
+.notes-panel li + li { margin-top: 4px; }
+
+.controls { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 16px 16px 32px; font-size: 14px; }
+.controls .gap { width: 16px; }
+button { font: inherit; font-size: 14px; color: var(--ink); background: #ffffff; border: 1px solid #d1d5db; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+button:hover { border-color: var(--accent); color: var(--accent); }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+#counter { min-width: 56px; text-align: center; color: var(--muted); }
+
+@page { size: 1280px 720px; margin: 0; }
+@media print {
+	html, body { background: #ffffff; }
+	.controls, .notes-panel { display: none !important; }
+	.deck { max-width: none; margin: 0; padding: 0; }
+	.slide { display: block !important; width: 1280px; height: 720px; aspect-ratio: auto; box-shadow: none; break-after: page; }
+	.slide:last-of-type { break-after: auto; }
+	* { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+
+<main class="deck">
+
+<section class="slide" aria-label="Slide 1">
+	<div class="content title">
+		<h1>Multi-tool research assistant agent</h1>
+		<p class="sub">Grounded answers from local papers, web search, and Python</p>
+		<div class="rule"></div>
+		<div class="who">
+			<p><b>PRV 201 Track A, Team [Number]</b></p>
+			<p>[Member 1], [Member 2], [Member 3], [Member 4]</p>
+		</div>
+	</div>
+	<aside class="notes" data-cue="0:00 to 0:20, [Member 1]">
+		<ul>
+			<li>We are Team [Number] from PRV 201 Track A.</li>
+			<li>We built an agent that answers technical questions with numbers you can check.</li>
+		</ul>
+	</aside>
+</section>
+
+<section class="slide" aria-label="Slide 2">
+	<div class="content">
+		<h2>The problem</h2>
+		<ul class="big">
+			<li>Plain chatbots guess numbers from memory and do math in their head.</li>
+			<li>They rarely give a page number or URL you can verify.</li>
+			<li>Our agent searches 10 ML papers or the web, runs Python for math, and cites every source.</li>
+			<li>Example: for LoRA on GPT-3 175B, it finds 70.83% less VRAM in 3.8 s with 4 cited sources.</li>
+		</ul>
+	</div>
+	<span class="num">2</span>
+	<aside class="notes" data-cue="0:20 to 1:20, [Member 1]">
+		<ul>
+			<li>Ask a chatbot how much less GPU memory LoRA needs for GPT-3. It may recall the numbers wrong and do the percentage in its head.</li>
+			<li>Our agent looks up each number in 10 arXiv papers or on the web. It computes the result in Python and cites each source.</li>
+			<li>On the LoRA question it finds 1.2 TB and 350 GB on page 5 of the LoRA paper. Python turns that into 70.83%.</li>
+			<li>Our users are students and ML engineers who need a number they can check.</li>
+		</ul>
+	</aside>
+</section>
+
+<section class="slide" aria-label="Slide 3">
+	<div class="content">
+		<h2>How it works</h2>
+		<div class="diagram">
+			<svg viewBox="0 0 860 250" role="img" aria-label="The question goes to the LLM loop. The loop calls three tools, which are paper search, web search, and Python. Tool results return to the loop. The loop writes the answer and its sources. Paper search and web search fall back to each other.">
+				<defs>
+					<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+						<path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+					</marker>
+				</defs>
+				<g fill="none" stroke="#6b7280" stroke-width="1.6">
+					<line x1="180" y1="45" x2="318" y2="45" marker-end="url(#arr)"/>
+					<line x1="540" y1="45" x2="678" y2="45" marker-end="url(#arr)"/>
+					<line x1="400" y1="80" x2="400" y2="158" marker-end="url(#arr)"/>
+					<line x1="460" y1="160" x2="460" y2="82" stroke-dasharray="5 5" marker-end="url(#arr)"/>
+				</g>
+				<g fill="#ffffff" stroke="#d1d5db" stroke-width="1.5">
+					<rect x="10" y="10" width="170" height="70" rx="8"/>
+					<rect x="320" y="10" width="220" height="70" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+					<rect x="680" y="10" width="170" height="70" rx="8"/>
+					<rect x="300" y="160" width="260" height="78" rx="8"/>
+				</g>
+				<g text-anchor="middle" font-size="20" font-weight="600">
+					<text x="95" y="52">Question</text>
+					<text x="430" y="52">LLM loop</text>
+					<text x="765" y="40">Answer and</text>
+					<text x="765" y="64">sources</text>
+					<text x="430" y="192">3 tools</text>
+				</g>
+				<text x="430" y="220" text-anchor="middle" font-size="16" fill="#6b7280">papers, web, Python</text>
+				<text x="392" y="125" text-anchor="end" font-size="15" fill="#6b7280">calls</text>
+				<text x="468" y="125" font-size="15" fill="#6b7280">results</text>
+				<text x="576" y="205" font-size="15" fill="#6b7280">papers and web</text>
+				<text x="576" y="225" font-size="15" fill="#6b7280">fall back to each other</text>
+			</svg>
+		</div>
+		<ul class="small">
+			<li>Independent tool calls from one turn run in parallel.</li>
+			<li>Web search retries twice, then falls back to paper search. Paper search falls back to web search.</li>
+			<li>Every source gets one number, such as [1] or [2], and each run saves a JSON trace.</li>
+		</ul>
+	</div>
+	<span class="num">3</span>
+	<aside class="notes" data-cue="1:20 to 2:20, [Member 2]">
+		<ul>
+			<li>The question goes to one LLM loop. The model sees three tools and picks the calls.</li>
+			<li>Calls from the same model turn run in parallel. Results go back to the loop until the model replies with text.</li>
+			<li>Web search gets two retries, then paper search runs the same query. Paper search has no retries and falls back to web search.</li>
+			<li>Each new source gets a number before the model sees it, so the citations always match the Sources list.</li>
+		</ul>
+	</aside>
+</section>
+
+<section class="slide" aria-label="Slide 4">
+	<div class="content">
+		<h2>What we simplified since M3</h2>
+		<table>
+			<thead><tr><th></th><th>M3</th><th>Final build</th></tr></thead>
+			<tbody>
+				<tr><td>Runtime code</td><td>13 files, 1,015 lines</td><td class="new">2 files, 527 lines</td></tr>
+				<tr><td>Paper index</td><td>ChromaDB, 6.3 GB venv</td><td class="new">SQLite FTS5, 303 MB Poetry venv</td></tr>
+				<tr><td>First paper query</td><td>3.2 to 5.5 s</td><td class="new">2.0 ms</td></tr>
+				<tr><td>Top-4 paper recall</td><td>22 / 25</td><td class="new">23 / 25</td></tr>
+				<tr><td>Final answer</td><td>Extra synthesizer call</td><td class="new">Last reply of the loop</td></tr>
+			</tbody>
+		</table>
+		<p class="muted small">On the same 5 questions, the redesign cut LLM calls from 24 to 14 and input tokens by 49%.</p>
+	</div>
+	<span class="num">4</span>
+	<aside class="notes" data-cue="2:20 to 3:20, [Member 2]">
+		<ul>
+			<li>After M3 we asked what each part cost. The vector index needed a 6.3 GB install and took 3 to 5 seconds to open.</li>
+			<li>SQLite FTS5 ships with Python. It found the answer in the top 4 chunks for 23 of our 25 paper questions. ChromaDB found 22.</li>
+			<li>We dropped the separate synthesizer call. The model that read the evidence writes the answer.</li>
+			<li>We measured the 24 to 14 LLM calls on the first redesign, one run per question. We did not rerun that benchmark on the 2-file build.</li>
+		</ul>
+	</aside>
+</section>
+
+<section class="slide" aria-label="Slide 5">
+	<div class="content">
+		<h2>Live demo</h2>
+		<ol class="demo big">
+			<li><b>Three tools, 3.8 s.</b> The LoRA VRAM question uses web search, paper search, and Python. It returns 70.83% less VRAM, 1.2 TB down to 350 GB, with 4 cited sources.</li>
+			<li><b>Web search down, 5.1 s.</b> The agent retries web search, falls back to local papers, still computes 70.83%, and appends a failure note.</li>
+			<li><b>Missing external fact, 6.6 s.</b> It cites the BERT-base hidden size of 768 from the local paper and marks the MiniLM dimension unverified instead of guessing.</li>
+		</ol>
+		<p class="muted small">Saved demo runs are in traces/.</p>
+	</div>
+	<span class="num">5</span>
+	<aside class="notes" data-cue="3:20 to 5:00, [Member 3]">
+		<ul>
+			<li>Run the LoRA question live. Point at the citations. Sources 2, 3, and 4 are web pages, and source 5 is page 5 of the LoRA paper.</li>
+			<li>Run 2 sets AGENT_FAIL_TOOLS=web_search. Web search fails 3 times, then paper search runs the same query. The answer still says 70.83% and names the failed tool.</li>
+			<li>Run 3 needs a fact only the web has. The agent cites 768 from the BERT paper and says it cannot verify the MiniLM number.</li>
+			<li>If the network is slow, open the three saved traces instead.</li>
+		</ul>
+	</aside>
+</section>
+
+<section class="slide" aria-label="Slide 6">
+	<div class="content">
+		<h2>Evaluation results</h2>
+		<table>
+			<thead><tr><th>Metric</th><th>Target</th><th>Result</th></tr></thead>
+			<tbody>
+				<tr><td>Correct answers</td><td>75% or more</td><td class="new">30 / 30</td></tr>
+				<tr><td>Median latency</td><td>20 s or less</td><td class="new">4.8 s, 0.02 s in tools</td></tr>
+				<tr><td>Failure recovery</td><td>80% or more</td><td class="new">10 / 10, 8 used the fallback</td></tr>
+				<tr><td>Cost per question</td><td>$0.05 or less</td><td class="new">$0 on the free tier</td></tr>
+				<tr><td>Exact tool set</td><td>85% or more</td><td class="new">24 / 30, or 80%</td></tr>
+			</tbody>
+		</table>
+		<ul class="small">
+			<li>Tool choice missed the target. In 3 questions the model also searched the web for facts our papers hold.</li>
+			<li>With web search down, 3 of 5 runs still stated a fact from memory next to the failure note.</li>
+		</ul>
+	</div>
+	<span class="num">6</span>
+	<aside class="notes" data-cue="5:00 to 5:50, [Member 3]">
+		<ul>
+			<li>We ran 30 labeled questions, then 10 runs with one tool forced down. None of the 40 runs crashed.</li>
+			<li>The script grades 28 numeric answers within 2%. We checked the other 2 by hand.</li>
+			<li>Median latency is 4.8 s. Tools take 0.02 s of that, and the LLM takes 4.39 s.</li>
+			<li>Tool choice is our one miss, 80% against 85%. Recovery counts any run that answers, so the memory answers still count as recovered.</li>
+		</ul>
+	</aside>
+</section>
+
+<section class="slide" aria-label="Slide 7">
+	<div class="content">
+		<h2>Trade-offs and team</h2>
+		<div class="cols">
+			<div>
+				<h3>Trade-offs</h3>
+				<ul class="small">
+					<li><b>SQLite FTS5.</b> Fast and small, but it matches words, not meaning.</li>
+					<li><b>Single loop.</b> Saves an LLM call, but one prompt carries every rule.</li>
+					<li><b>Python subprocess.</b> Runs <code>python -I</code> with a 10 s timeout. It is not a security boundary.</li>
+					<li><b>Free tier.</b> Costs $0, but has no speed guarantee. The slowest question took 49.0 s.</li>
+				</ul>
+			</div>
+			<div>
+				<h3>Team and setup</h3>
+				<table class="small">
+					<tbody>
+						<tr><td>[Member 1]</td><td>DESIGN.md section 1</td></tr>
+						<tr><td>[Member 2]</td><td>DESIGN.md section 2</td></tr>
+						<tr><td>[Member 3]</td><td>DESIGN.md section 3</td></tr>
+						<tr><td>[Member 4]</td><td>DESIGN.md section 4</td></tr>
+					</tbody>
+				</table>
+				<pre>poetry install
+poetry run python scripts/ingest_papers.py
+poetry run python eval/run_eval.py</pre>
+			</div>
+		</div>
+	</div>
+	<span class="num">7</span>
+	<aside class="notes" data-cue="5:50 to 7:00, [Member 4]">
+		<ul>
+			<li>FTS5 beat ChromaDB on our paper questions and removed the 6.3 GB install. A paraphrase can miss, so the model retries with the paper's terms.</li>
+			<li>One loop means one fewer LLM call. The cost is one long prompt, and 3 web-down runs still used memory.</li>
+			<li>run_python is fine for math the model writes. A public deployment needs a container.</li>
+			<li>Each of us owns one section of DESIGN.md. These commands rebuild the index and rerun the eval. We will take questions.</li>
+		</ul>
+	</aside>
+</section>
+
+</main>
+
+<div class="notes-panel" id="notes-panel" hidden>
+	<div><div class="cue" id="notes-cue"></div><div id="notes-body"></div></div>
+</div>
+
+<div class="controls">
+	<button id="prev-btn" title="Previous slide (Left arrow)">Prev</button>
+	<span id="counter">1 / 7</span>
+	<button id="next-btn" title="Next slide (Right arrow or Space)">Next</button>
+	<span class="gap"></span>
+	<button id="notes-btn" aria-pressed="false" title="Speaker notes (N)">Notes</button>
+	<button id="print-btn" title="Print or save as PDF">Print / PDF</button>
+</div>
+
+<script>
+(function () {
+	const slides = Array.from(document.querySelectorAll(".slide"));
+	const counter = document.getElementById("counter");
+	const panel = document.getElementById("notes-panel");
+	const notesBtn = document.getElementById("notes-btn");
+	let index = 0;
+
+	function show(n) {
+		index = Math.max(0, Math.min(slides.length - 1, n));
+		slides.forEach((s, k) => s.classList.toggle("active", k === index));
+		counter.textContent = (index + 1) + " / " + slides.length;
+		const notes = slides[index].querySelector(".notes");
+		document.getElementById("notes-cue").textContent = notes.dataset.cue;
+		document.getElementById("notes-body").innerHTML = notes.innerHTML;
+		try { history.replaceState(null, "", "#" + (index + 1)); } catch (e) {}
+	}
+
+	function toggleNotes() {
+		panel.hidden = !panel.hidden;
+		notesBtn.setAttribute("aria-pressed", String(!panel.hidden));
+	}
+
+	document.getElementById("prev-btn").addEventListener("click", () => show(index - 1));
+	document.getElementById("next-btn").addEventListener("click", () => show(index + 1));
+	document.getElementById("print-btn").addEventListener("click", () => window.print());
+	notesBtn.addEventListener("click", toggleNotes);
+
+	document.addEventListener("keydown", (e) => {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); show(index + 1); }
+		else if (e.key === "ArrowLeft") { e.preventDefault(); show(index - 1); }
+		else if (e.key === "n" || e.key === "N") toggleNotes();
+	});
+
+	const start = parseInt(location.hash.slice(1), 10);
+	show(Number.isFinite(start) ? start - 1 : 0);
+})();
+</script>
+</body>
+</html>

@@ -1,86 +1,91 @@
-# Multi-Tool Research Assistant Agent
+# Multi-tool research assistant agent
 
-PRV201 Frontiers of Technology, Track A (Build), M3 prototype.
+PRV 201 Frontiers of Technology, Track A (Build), M5 final build. [DESIGN.md](DESIGN.md) has the design
+and the evaluation. Open [presentation/index.html](presentation/index.html) in a browser for the slides.
 
-The agent answers multi-step technical questions by choosing among three tools:
+The agent answers multi-step technical questions with three tools:
 
 | Tool | Used for | Built on |
 | --- | --- | --- |
-| `search_papers` | Facts and numbers from our local collection of 10 AI/ML papers | ChromaDB + all-MiniLM-L6-v2 embeddings |
-| `web_search` | Recent or external facts not in the papers | Tavily Search API |
-| `run_python` | Arithmetic, ratios, conversions | Python subprocess, 10 s timeout, sockets disabled |
+| `search_papers` | Facts and numbers from 10 local AI/ML papers | SQLite FTS5 index, 1,190 chunks, 2.8 MB |
+| `web_search` | Facts that are not in the papers | Tavily Search API |
+| `run_python` | Arithmetic and unit conversions | `python -I` subprocess, 10 s timeout, sockets disabled |
 
-An LLM orchestrator (Google Gemini 3.5 Flash on the free tier; Claude also supported) picks one tool at a time. A validator
-checks every call, retries failures, and falls back to another tool. A synthesizer then
-writes the answer **only** from the logged tool results, with numbered citations. Every
-run is saved as a JSON trace in `traces/`.
+The runtime is two files with 527 lines. `agent.py` (471 lines) holds the tools, the loop, and the
+trace writer. `main.py` (56 lines) is the CLI. Gemini 3.5 Flash-Lite picks the tool calls, and calls
+from one turn run in parallel. Each new source gets one number, such as `[3]`, before the model sees
+it. The agent appends a `Sources:` list of the cited sources and saves a JSON trace in `traces/`.
 
-## Setup (about 10 minutes)
+A failed `web_search` gets two retries, then `search_papers` runs the same query. A failed
+`search_papers` falls back to `web_search`. A search tool that failed is skipped for the rest of the
+run. When a tool failed, never succeeded in the run, and is not named in the answer, the agent adds a
+note. When Gemini returns HTTP 429, 500, 502, 503, or 504, or the network fails, the agent retries
+once after 2 s. It then moves to the next model in `AGENT_FALLBACK_MODELS`.
+
+## Measured results
+
+The numbers below come from 30 labeled questions in
+[eval/results-20261206-172256.csv](eval/results-20261206-172256.csv) and 10 runs with one tool forced
+down in [eval/results-failures-20261206-172348.csv](eval/results-failures-20261206-172348.csv).
+
+| Metric | M2 target | Measured |
+| --- | --- | --- |
+| Correct answers | at least 75% | 30/30, with 28 auto-graded and `p6` and `m14` graded by hand |
+| Median latency | at most 20 s | 4.8 s, with 0.02 s in tools and 4.39 s in the LLM |
+| Recovery from a forced tool failure | at least 80% | 10/10, fallback tool used in 8 |
+| Cost per question | at most $0.05 | $0 on the Gemini and Tavily free tiers |
+| Exact tool set | at least 85% | 24/30 = 80%, or 25/30 = 83% with `m14` |
+
+Tool choice misses its target. In 3 questions the model also searched the web for facts the papers
+hold. With `web_search` down, 3 of 5 answers stated a fact from model memory next to the failure note.
+[DESIGN.md](DESIGN.md) covers both limits. `run_python` is not a security boundary.
+
+## Setup
+
+Install Python 3.11 or newer and Poetry first.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env                                   # then paste your two API keys (both free)
-python scripts/ingest_papers.py                        # downloads 10 arXiv papers, builds the index
+poetry install                                       # installs the versions pinned in poetry.lock
+cp .env.example .env                                 # add GEMINI_API_KEY and TAVILY_API_KEY
+poetry run python scripts/ingest_papers.py           # downloads 10 arXiv PDFs, builds the index
 ```
 
-Keys: Gemini at aistudio.google.com/apikey and Tavily at app.tavily.com. Both free tiers are enough.
-To use Claude instead, set `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` in `.env` (paid).
-The first ingest also downloads the embedding model (about 90 MB).
+Both keys are free. Get the Gemini key at aistudio.google.com/apikey and the Tavily key at
+app.tavily.com. `python-dotenv` loads `.env` when the agent starts. The first ingest waits 3 s
+between downloads, so it takes about a minute. Later runs rebuild `data/papers.sqlite` from the
+saved PDFs in 0.66 s.
 
 ## Run it
 
 ```bash
-python main.py "How many times more parameters does GPT-3 have than BERT-large?"
-python main.py          # interactive mode
+poetry run python main.py "How many times more parameters does GPT-3 have than BERT-large?"
+poetry run python main.py                                        # interactive mode
+poetry run python main.py -q "..."                               # hide the per-step lines
+AGENT_FAIL_TOOLS=web_search poetry run python main.py "..."      # force a tool failure
 ```
 
-You will see each tool call as it happens, then the answer, token use, cost, and the trace file:
+`poetry run python main.py --help` lists the flags. The CLI prints each turn's tool calls after the
+batch finishes. This output is from
+[traces/trace-20261206-171911-085756.json](traces/trace-20261206-171911-085756.json):
 
 ```
-  [+] step 1: search_papers(query='GPT-3 largest model parameters') -> ok
-  [x] step 2: web_search(query='...') -> error after 3 attempts
-      note: ...
-  [~] step 3: search_papers(query='...') -> fallback
+  [x] step 1: web_search(query='why LoRA reduces GPU memory during fine-tuning') -> error after 3 attempts (3.00 s)
+      injected failure for testing (web_search)
+  [~] step 2: search_papers(query='why LoRA reduces GPU memory during fine-tuning') -> fallback (0.01 s)
+      note: 'web_search' was unavailable, so 'search_papers' was used instead.
 ```
 
-`+` ok, `~` fallback tool used, `o` empty result, `x` error, `!` call rejected by the validator.
+Icons: `+` ok, `~` fallback, `o` empty, `x` error, `!` rejected. A summary line with time, LLM calls,
+tokens, model, and trace path follows the answer.
 
-## Test and evaluate
+## Evaluate
 
 ```bash
-pytest                                   # 28 offline tests, no API keys needed
-python eval/run_eval.py                  # 30-question test set vs. the M2 targets
-python eval/run_eval.py --failures       # 10 runs with a tool forced to fail
-AGENT_FAIL_TOOLS=web_search python main.py "..."   # try a failure by hand
+poetry run python eval/run_eval.py                  # 30 labeled questions
+poetry run python eval/run_eval.py --failures       # 10 runs with one tool forced down
+poetry run python eval/run_eval.py --limit 5        # only the first 5 questions
 ```
 
-`run_eval.py` auto-grades numeric answers (within 2%), checks tool choice against the
-labels in `eval/questions.jsonl`, and writes a CSV. Questions with `"expected": null` are
-graded by hand in that CSV.
-
-## Layout
-
-```
-agent/
-  orchestrator.py   the loop: LLM picks a tool -> validator runs it -> repeat (max 6 calls)
-  validator.py      arg checks, repeat guard, retries with backoff, fallback tool, logging
-  synthesizer.py    final answer from the step log only, with citations
-  step_log.py       records every call; saves the JSON trace
-  llm.py            Gemini and Anthropic API wrappers + token/cost tracking
-  config.py         settings from .env
-  tools/            web_search.py, paper_db.py, python_exec.py, base.py
-scripts/            ingest_papers.py, papers.txt (the paper list)
-eval/               questions.jsonl (30 labeled questions), run_eval.py
-tests/              offline unit tests with a scripted fake LLM
-traces/             one JSON file per run (the executed traces)
-```
-
-## Known limits
-
-- `run_python` is a soft sandbox (separate process, timeout, no sockets). It is fine for
-  model-written math but is not a security boundary; use Docker for untrusted users.
-- The paper database only knows the papers in `scripts/papers.txt`.
-- Gemini's free tier has per-minute request limits; the agent waits and retries on HTTP 429,
-  so a full evaluation can take 20-30 minutes.
-- Cost in traces is $0 on the free tier. For a paid model, set PRICE_IN/OUT_PER_MTOK in `.env`.
+`run_eval.py` marks a numeric answer correct within 2%, compares the tools used with the labels in
+`eval/questions.jsonl`, and writes a CSV with time, LLM calls, and input tokens per question. Grade
+the rows with an empty `correct` column by hand.
